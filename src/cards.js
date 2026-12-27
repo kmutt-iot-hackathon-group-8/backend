@@ -32,11 +32,11 @@ export const tapInput = z.object({
 
 // Safe when the same card is tapped twice at once: only one of the writes counts.
 async function checkIn(tx, uid, eventid, boxid) {
-  let { count } = await tx.attendee.createMany({ data: { uid, eventid, status: "present" }, skipDuplicates: true });
+  let { count } = await tx.attendee.createMany({ data: { uid, eventid, status: "present", checkedInAt: new Date() }, skipDuplicates: true });
   if (count === 0) {
     ({ count } = await tx.attendee.updateMany({
       where: { uid, eventid, status: { not: "present" } },
-      data: { status: "present" },
+      data: { status: "present", checkedInAt: new Date() },
     }));
   }
   if (count > 0) await tx.history.create({ data: { uid, eventid, boxid } });

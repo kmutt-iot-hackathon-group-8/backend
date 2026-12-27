@@ -4,12 +4,13 @@ import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { auth, hasGoogle } from "../auth.js";
-import { changeOwnBox, finishClaim, giveUpBox, ownBoxes, shareInput } from "../boxes.js";
-import { addCard, cardInput, cardNameInput, findUser, removeCard, renameCard, useClaim } from "../cards.js";
+import { changeOwnBox, finishClaim, forgetBoxEvents, giveUpAllBoxes, giveUpBox, ownBoxes, shareInput } from "../boxes.js";
+import { addCard, cardInput, cardNameInput, findUser, removeCard, renameCard, shareAttendance, useClaim } from "../cards.js";
 import { db, isDuplicate } from "../db.js";
 import { byRelevance, toEvent, withCounts } from "../events.js";
-import { HttpError, idParam, validate } from "../http.js";
-import { notify } from "../live.js";
+import { HttpError, idParam, siteUrl, validate } from "../http.js";
+import { notify, notifyEveryone } from "../live.js";
+import { hasMail, openLink, sendConfirm, sendReset, tellEmailChanged, tellPasswordChanged, useUpLink } from "../mail.js";
 import { endOtherSessions, endSession, requireUser, startSession } from "../sessions.js";
 
 const name = (label) => z.string({ error: `Enter your ${label}` }).trim().min(1, `Enter your ${label}`).max(100, "That's too long");
@@ -33,10 +34,16 @@ const profileInput = z.object({
   currentPassword: z.string().optional(),
 });
 
+const forgotInput = z.object({ email });
+const token = z.string({ error: "This link isn't complete" }).max(100);
+const resetInput = z.object({ token, password: newPassword });
+const confirmInput = z.object({ token });
+const deleteInput = z.object({ password: z.string().optional(), email: z.string().trim().toLowerCase().optional() });
+
 const SALT_ROUNDS = 10;
 const emailTaken = () => new HttpError(409, "This email already has an account.", { email: "This email already has an account" });
 
-const toUser = (row) => ({ id: row.id, firstName: row.fname, lastName: row.lname, email: row.email, cards: row.cards.map(({ id, cardid, name }) => ({ id, number: cardid, name })) });
+const toUser = (row) => ({ id: row.id, firstName: row.fname, lastName: row.lname, email: row.email, emailConfirmed: row.emailVerified, cards: row.cards.map(({ id, cardid, name }) => ({ id, number: cardid, name })) });
 const sendUser = async (res, uid, status = 200) => res.status(status).json({ user: toUser(await findUser(db, uid)) });
 
 const tooMany = (req, res) => res.status(429).json({ message: "Too many tries. Wait 15 minutes, then try again." });
@@ -49,6 +56,13 @@ const loginLimit = rateLimit({
   keyGenerator: (req) => String(req.body?.email ?? "").trim().toLowerCase(),
   handler: tooMany,
 });
+// Mails cost money and can bother someone, so one address only gets a few.
+const mailLimit = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 5,
+  keyGenerator: (req) => `${req.path} ${req.user?.id ?? String(req.body?.email ?? "").trim().toLowerCase()}`,
+  handler: (req, res) => res.status(429).json({ message: "We've sent a few already. Check your spam folder, or try again in an hour." }),
+});
 const signupLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, handler: tooMany });
 
 // Logging in with Google. Better Auth has many more addresses, and none of them are open.
@@ -58,8 +72,8 @@ googleLogin.get("/callback/google", toNodeHandler(auth));
 
 export const accounts = Router();
 
-accounts.get("/auth/google", (req, res) => {
-  res.json({ available: hasGoogle });
+accounts.get("/auth/options", (req, res) => {
+  res.json({ google: hasGoogle, mail: hasMail });
 });
 
 accounts.post("/auth/signup", signupLimit, async (req, res) => {
@@ -80,6 +94,7 @@ accounts.post("/auth/signup", signupLimit, async (req, res) => {
     return { user: claim.user, claim };
   });
   await startSession(req, res, user.id);
+  await sendConfirm(user, siteUrl(req));
   res.status(201).json({ user: toUser(user), claimed: claim && (await finishClaim(claim)) });
 });
 
@@ -95,6 +110,37 @@ accounts.post("/auth/login", loginLimit, async (req, res) => {
   if (claim) user = claim.user;
   await startSession(req, res, user.id);
   res.json({ user: toUser(user), claimed: claim && (await finishClaim(claim)) });
+});
+
+// The answer is the same with and without an account, so it doesn't tell who has one.
+accounts.post("/auth/forgot", signupLimit, mailLimit, async (req, res) => {
+  const { email } = validate(forgotInput, req.body);
+  const user = await db.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } }, omit: { userpassword: true } });
+  if (user) await sendReset(user, siteUrl(req));
+  res.status(202).json({});
+});
+
+accounts.post("/auth/reset", signupLimit, async (req, res) => {
+  const input = validate(resetInput, req.body);
+  const user = await openLink(input.token, "reset");
+  const userpassword = await bcrypt.hash(input.password, SALT_ROUNDS);
+  await db.$transaction(async (tx) => {
+    await useUpLink(tx, input.token);
+    await tx.user.update({ where: { id: user.id }, data: { userpassword, emailVerified: true } });
+    await tx.session.deleteMany({ where: { userId: user.id } });
+    // Until now anyone could have made this account with an address that isn't theirs, and connected their own Google.
+    if (!user.emailVerified) await tx.account.deleteMany({ where: { userId: user.id } });
+  });
+  await tellPasswordChanged(user, siteUrl(req));
+  await startSession(req, res, user.id);
+  await sendUser(res, user.id);
+});
+
+accounts.post("/auth/confirm", signupLimit, async (req, res) => {
+  const user = await openLink(validate(confirmInput, req.body).token, "confirm");
+  await db.user.update({ where: { id: user.id }, data: { emailVerified: true } });
+  notify(user.id, "account", {});
+  res.json({ email: user.email });
 });
 
 accounts.post("/auth/logout", async (req, res) => {
@@ -132,8 +178,65 @@ accounts.patch("/me", async (req, res) => {
   } catch (error) {
     throw isDuplicate(error) ? emailTaken() : error;
   }
-  if (input.newPassword) await endOtherSessions(req);
+  if (input.newPassword) {
+    await endOtherSessions(req);
+    await tellPasswordChanged(req.user, siteUrl(req));
+  }
+  if (data.emailVerified === false) {
+    if (req.user.emailVerified) await tellEmailChanged(req.user, input.email);
+    await sendConfirm({ ...req.user, email: input.email }, siteUrl(req));
+  }
   await sendUser(res, req.user.id);
+});
+
+accounts.post("/me/confirm-email", mailLimit, async (req, res) => {
+  if (!req.user.emailVerified) await sendConfirm(req.user, siteUrl(req));
+  res.status(202).json({});
+});
+
+accounts.post("/me/delete", loginLimit, async (req, res) => {
+  const { id } = req.user;
+  const input = validate(deleteInput, req.body);
+  const { userpassword, email } = await db.user.findUniqueOrThrow({ where: { id } });
+  if (userpassword !== null && !(await bcrypt.compare(input.password ?? "", userpassword))) {
+    throw new HttpError(400, "That isn't your password.", { password: "This isn't your password" });
+  }
+  if (userpassword === null && input.email !== email.toLowerCase()) {
+    throw new HttpError(400, "That isn't your email.", { email: "Type the email of this account" });
+  }
+  const joined = await db.attendee.findMany({ where: { uid: id }, select: { eventid: true } });
+  await endSession(req, res);
+  await db.$transaction(async (tx) => {
+    await giveUpAllBoxes(tx, id);
+    await tx.user.delete({ where: { id } });
+  });
+  forgetBoxEvents();
+  notifyEveryone("events", {});
+  for (const { eventid } of joined) await shareAttendance(eventid, id);
+  res.sendStatus(204);
+});
+
+accounts.get("/me/data", async (req, res) => {
+  const { id } = req.user;
+  const [user, made, joined, boxes] = await Promise.all([
+    db.user.findUniqueOrThrow({ where: { id }, include: { cards: true, logins: true, sessions: true } }),
+    db.event.findMany({ where: { eventowner: id }, include: withCounts(req.user), orderBy: { eventid: "asc" } }),
+    db.attendee.findMany({ where: { uid: id }, include: { event: { include: withCounts() } }, orderBy: { eventid: "asc" } }),
+    ownBoxes(id),
+  ]);
+  const about = (row) => {
+    const { title, startDate, startTime, endDate, endTime, location } = toEvent(row);
+    return { title, startDate, startTime, endDate, endTime, location };
+  };
+  res.set("Content-Disposition", 'attachment; filename="modtap-data.json"');
+  res.type("json").send(JSON.stringify({
+    account: { firstName: user.fname, lastName: user.lname, email: user.email, since: user.createdAt, connectedLogins: user.logins.map(({ providerId }) => providerId) },
+    cards: user.cards.map(({ cardid, name }) => ({ number: cardid, name })),
+    eventsYouMade: made.map((row) => ({ ...about(row), description: row.eventdetail, contact: row.contact })),
+    eventsYouJoined: joined.map(({ status, checkedInAt, event }) => ({ ...about(event), status, checkedInAt })),
+    boxes: boxes.map(({ name }) => name),
+    loggedInOn: user.sessions.map(({ createdAt, userAgent }) => ({ since: createdAt, browser: userAgent })),
+  }, null, 2));
 });
 
 accounts.post("/me/cards", async (req, res) => {

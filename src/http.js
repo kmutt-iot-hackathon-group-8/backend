@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { config } from "./config.js";
+
+// Without a fixed address (on the laptop), boxes and phones use the same one, so it works in links and QR codes too.
+export const siteUrl = (req) => config.PUBLIC_URL ?? `${req.protocol}://${req.get("host")}`;
 
 export class HttpError extends Error {
   constructor(status, message, fields) {

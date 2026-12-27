@@ -16,21 +16,13 @@
 - Risk: the zoom on forms, the keyboard, and the page that opens after joining the box's Wi-Fi can behave differently
 - Fix: go through sign-up, a new card, making an event and the Wi-Fi page on an iPhone
 
-## Deleting an account takes an email
+## An unconfirmed address still blocks Google
 - Added: 2026-12-27
-- Where: src/routes/accounts.js, `frontend/src/pages/Privacy.tsx`
-- What was skipped: a "Delete my account" button and a way to download your data
-- Why: the privacy page needed to go up first, and requests by email cover it for now
-- Risk: every request is work by hand in the database, and one can be missed
-- Fix: add `DELETE /api/me` with a confirmation, and decide what happens to events the person made
-
-## Emails aren't checked
-- Added: 2026-12-27
-- Where: src/routes/accounts.js, src/auth.js
-- What was skipped: a mail that proves the address belongs to the person who signs up
-- Why: the project sends no email yet
-- Risk: someone can sign up with an address that isn't theirs. The real owner can't use Google with that address until the account is gone.
-- Fix: send a link by email, and let Google open an account once its address is proven
+- Where: src/auth.js (`disableImplicitLinking`)
+- What was skipped: letting Google open an account that already has the same email. People connect the two themselves, logged in.
+- Why: an account can exist before its address is confirmed, so the same email isn't proof yet
+- Risk: someone can sign up with an address that isn't theirs. The real owner has to use "Forgot your password?" to get it.
+- Fix: allow it for accounts with a confirmed address (`emailVerified`), and test that an unconfirmed one stays closed
 
 ## Live updates and limits live in one server's memory
 - Added: 2026-12-27
@@ -79,19 +71,3 @@
 - Why: there's one box
 - Risk: someone who reads the key out of a box can register fake boxes. They still can't reach an event until an organiser sets them up.
 - Fix: write a one-time key to each box when it's made
-
-## No password reset
-- Added: 2026-12-27
-- Where: src/routes/accounts.js
-- What was skipped: a "Forgot password" link
-- Why: the project sends no email yet
-- Risk: a forgotten password locks the account for good
-- Fix: send a one-hour, single-use link by email
-
-## Nothing checks a push
-- Added: 2026-12-27
-- Where: both repos
-- What was skipped: running the tests, lint and build on GitHub
-- Why: the rewrite isn't on GitHub yet
-- Risk: a broken change gets merged without anyone noticing
-- Fix: add a GitHub Actions workflow with a Postgres service

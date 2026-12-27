@@ -13,6 +13,13 @@ export function now(minutesAhead = 0) {
   return { date, time, stamp: `${date} ${time}` };
 }
 
+// The moment a written date and time stand for, where the events are.
+export function toInstant(date, time) {
+  const written = Date.parse(`${date}T${time}Z`);
+  const there = Date.parse(`${clock.format(written).replace(" ", "T")}Z`);
+  return new Date(2 * written - there);
+}
+
 export const toDate = (text) => new Date(`${text}T00:00:00Z`);
 export const toTime = (text) => new Date(`1970-01-01T${text}:00Z`);
 export const dateText = (value) => value.toISOString().slice(0, 10);

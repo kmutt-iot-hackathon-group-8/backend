@@ -6,7 +6,7 @@ import { boxEvent, boxSeen, boxState, findBox, finishClaim, pickEvent, registerB
 import { claimProgress, readClaim, scanCard, tapInput, useClaim } from "../cards.js";
 import { config } from "../config.js";
 import { db } from "../db.js";
-import { HttpError, validate } from "../http.js";
+import { HttpError, validate, siteUrl } from "../http.js";
 import { requireUser } from "../sessions.js";
 
 const factoryKey = Buffer.from(config.DEVICE_KEY);
@@ -26,9 +26,6 @@ async function requireBox(req, res, next) {
   boxSeen(req.box);
   next();
 }
-
-// The box reaches the site at the same address phones can use, so that address goes in the QR code.
-const siteUrl = (req) => config.PUBLIC_URL ?? `${req.protocol}://${req.get("host")}`;
 
 // Called by the check-in boxes.
 export const device = Router();

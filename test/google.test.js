@@ -136,5 +136,5 @@ test("only the parts of Better Auth the site uses can be reached", async () => {
 });
 
 test("the site can ask whether to show the button", async () => {
-  assert.deepEqual((await browser().get("/api/auth/google")).data, { available: true });
+  assert.deepEqual((await browser().get("/api/auth/options")).data, { google: true, mail: false });
 });

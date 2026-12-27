@@ -22,6 +22,7 @@ const shape = {
   endTime: time,
   registrationOpens: date,
   registrationCloses: date,
+  places: z.preprocess((value) => (value === "" || value === null ? undefined : value), z.coerce.number({ error: "Use a whole number" }).int("Use a whole number").min(1, "Use at least 1, or leave it empty").max(100_000, "That's too many").optional()),
 };
 
 // Checked with plain comparisons next to the field checks, so one answer lists every problem.
@@ -34,7 +35,7 @@ export const eventInput = z.object(shape).partial().superRefine((event, ctx) => 
   if (event.endDate === event.startDate && event.endTime <= event.startTime) problem("endTime", "This has to be after the start time");
   if (event.registrationCloses < event.registrationOpens) problem("registrationCloses", "This is before registration opens");
   if (event.registrationCloses > event.endDate) problem("registrationCloses", "This is after the event ends");
-}).transform((event) => ({ description: "", location: "", contact: "", ...event }));
+}).transform((event) => ({ description: "", location: "", contact: "", places: null, ...event }));
 
 export function toRow(event) {
   return {
@@ -48,6 +49,7 @@ export function toRow(event) {
     eventendtime: toTime(event.endTime),
     regisstart: toDate(event.registrationOpens),
     regisend: toDate(event.registrationCloses),
+    places: event.places ?? null,
   };
 }
 
@@ -58,6 +60,8 @@ export const withCounts = (viewer) => ({
 
 export function toEvent(row, viewer) {
   const today = now();
+  const attendeeCount = row._count?.attendees ?? 0;
+  const placesLeft = row.places === null ? null : Math.max(0, row.places - attendeeCount);
   const event = {
     id: row.eventid,
     title: row.eventtitle || "Untitled event",
@@ -72,6 +76,8 @@ export function toEvent(row, viewer) {
     endTime: timeText(row.eventendtime),
     registrationOpens: dateText(row.regisstart),
     registrationCloses: dateText(row.regisend),
+    places: row.places,
+    placesLeft,
   };
   const ended = today.stamp > `${event.endDate} ${event.endTime}`;
   const started = today.stamp >= `${event.startDate} ${event.startTime}`;
@@ -79,8 +85,8 @@ export function toEvent(row, viewer) {
     ...event,
     status: ended ? "ended" : started ? "ongoing" : "upcoming",
     registration:
-      ended || today.date > event.registrationCloses ? "closed" : today.date < event.registrationOpens ? "not_open" : "open",
-    attendeeCount: row._count?.attendees ?? 0,
+      ended || today.date > event.registrationCloses ? "closed" : today.date < event.registrationOpens ? "not_open" : placesLeft === 0 ? "full" : "open",
+    attendeeCount,
     isOwner: viewer !== undefined && row.eventowner === viewer.id,
     myStatus: row.attendees?.[0]?.status ?? null,
   };

@@ -4,7 +4,8 @@ import { boxesAt, boxName, changeBox, forgetBoxEvents, ownBoxInput, useOwnBox } 
 import { shareAttendance } from "../cards.js";
 import { db, isDuplicate } from "../db.js";
 import { byRelevance, eventInput, findEvent, findOwnEvent, toEvent, toRow, withCounts } from "../events.js";
-import { HttpError, idParam, validate } from "../http.js";
+import { calendarFile } from "../calendar.js";
+import { HttpError, idParam, siteUrl, validate } from "../http.js";
 import { savePicture } from "../images.js";
 import { notifyEveryone } from "../live.js";
 import { requireUser } from "../sessions.js";
@@ -80,19 +81,46 @@ events.post("/:id/registration", requireUser, async (req, res) => {
   if (event.isOwner) throw new HttpError(403, "This is your own event, so you don't need to register.");
   if (event.registration === "not_open") throw new HttpError(409, "Registration hasn't opened yet.");
   if (event.registration === "closed") throw new HttpError(409, "Registration has closed.");
-  await addAttendee(event.id, req.user.id, "You're already registered.");
+  if (event.places === null) await addAttendee(event.id, req.user.id, "You're already registered.");
+  else await takePlace(event, req.user.id);
   res.status(201).json({ event: toEvent(await findEvent(req.params.id, req.user), req.user) });
 });
 
-async function addAttendee(eventid, uid, already) {
+events.delete("/:id/registration", requireUser, async (req, res) => {
+  const event = toEvent(await findEvent(req.params.id, req.user), req.user);
+  if (event.status === "ended") throw new HttpError(409, "This event is over.");
+  if (event.myStatus === "present") throw new HttpError(409, "You're already checked in.");
+  const { count } = await db.attendee.deleteMany({ where: { eventid: event.id, uid: req.user.id, status: "registered" } });
+  if (count > 0) await shareAttendance(event.id, req.user.id);
+  res.json({ event: toEvent(await findEvent(req.params.id, req.user), req.user) });
+});
+
+async function addAttendee(eventid, uid, already, tx = db) {
   try {
-    await db.attendee.create({ data: { eventid, uid, status: "registered" } });
+    await tx.attendee.create({ data: { eventid, uid, status: "registered" } });
   } catch (error) {
     if (isDuplicate(error)) throw new HttpError(409, already, { email: already });
     throw error;
   }
-  await shareAttendance(eventid, uid);
+  if (tx === db) await shareAttendance(eventid, uid);
 }
+
+// Holds the event while it counts, so two people can't both get the last place.
+async function takePlace(event, uid) {
+  await db.$transaction(async (tx) => {
+    const [{ places }] = await tx.$queryRaw`SELECT places FROM events WHERE eventid = ${event.id} FOR UPDATE`;
+    const taken = await tx.attendee.count({ where: { eventid: event.id } });
+    if (event.myStatus === null && places !== null && taken >= places) throw new HttpError(409, "All the places are taken.");
+    await addAttendee(event.id, uid, "You're already registered.", tx);
+  });
+  await shareAttendance(event.id, uid);
+}
+
+events.get("/:id/calendar.ics", async (req, res) => {
+  const event = toEvent(await findEvent(req.params.id));
+  res.set({ "Content-Type": "text/calendar; charset=utf-8", "Content-Disposition": 'inline; filename="event.ics"' });
+  res.send(calendarFile(event, siteUrl(req)));
+});
 
 events.get("/:id/attendees", requireUser, async (req, res) => {
   const { eventid } = await findOwnEvent(req.params.id, req.user);
@@ -102,11 +130,12 @@ events.get("/:id/attendees", requireUser, async (req, res) => {
     orderBy: [{ user: { fname: "asc" } }, { uid: "asc" }],
   });
   res.json({
-    attendees: rows.map(({ uid, status, user }) => ({
+    attendees: rows.map(({ uid, status, checkedInAt, user }) => ({
       id: uid,
       name: `${user.fname} ${user.lname}`.trim(),
       email: user.email,
       status,
+      checkedInAt,
     })),
   });
 });
@@ -126,9 +155,12 @@ events.patch("/:id/attendees/:uid", requireUser, async (req, res) => {
   const { eventid } = await findOwnEvent(req.params.id, req.user);
   const { status } = validate(statusInput, req.body);
   const uid = idParam(req.params.uid);
-  const { count } = await db.attendee.updateMany({ where: { eventid, uid }, data: { status } });
-  if (count === 0) throw new HttpError(404, "They aren't on the list any more.");
-  await shareAttendance(eventid, uid);
+  const { count } = await db.attendee.updateMany({
+    where: { eventid, uid, status: { not: status } },
+    data: { status, checkedInAt: status === "present" ? new Date() : null },
+  });
+  if (count > 0) await shareAttendance(eventid, uid);
+  else if (!(await db.attendee.findUnique({ where: { eventid_uid: { eventid, uid } } }))) throw new HttpError(404, "They aren't on the list any more.");
   res.json({ status });
 });
 

@@ -248,4 +248,9 @@ export async function changeOwnBox(uid, boxid, data) {
   tellOwner(box);
 }
 
-export const giveUpBox = (uid, boxid) => changeOwnBox(uid, boxid, { ownerid: null, eventid: null, label: null, shared: false });
+const FREE = { ownerid: null, eventid: null, label: null, shared: false };
+export const giveUpBox = (uid, boxid) => changeOwnBox(uid, boxid, FREE);
+
+export async function giveUpAllBoxes(tx, uid) {
+  await tx.box.updateMany({ where: { ownerid: uid }, data: FREE });
+}

@@ -41,9 +41,13 @@ The button shows once `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. Mak
 
 Google refuses addresses such as `192.168.1.3`, so on a laptop open the site as `http://localhost:3000` and leave `PUBLIC_URL` out. Someone who already has a password account logs in with it first, then connects Google under "Your account".
 
+## Emails
+
+ModTap sends an email to confirm an address, to set a new password, and to say that a password changed. Set `RESEND_API_KEY` to a [Resend](https://resend.com) key that can send from the domain in `MAIL_FROM`. `node --env-file=.env scripts/check-mail.js` says if the key works. Without a key, the links are printed in the terminal on a laptop, and the website hides "Forgot your password?".
+
 ## Tests
 
-`pnpm test` runs against the Postgres database named in `.env.test`, and clears it. Never point that file at real data.
+`pnpm test` runs against the Postgres database named in `.env.test`, and clears it. Never point that file at real data. GitHub runs the tests on every push.
 
 ## The box
 
@@ -63,4 +67,4 @@ If the box can't join any Wi-Fi it knows, it opens its own network and shows a Q
 
 ## Put it online
 
-The API runs on Google Cloud Run. Cloudflare serves the website and passes `/api` on to it. Put `DATABASE_URL`, `DEVICE_KEY` and the two Google values in `.env.production` (`AUTH_SECRET` is made the first time), check out the `frontend` repo next to this one, then run `hosting/deploy.sh`.
+The API runs on Google Cloud Run. Cloudflare serves the website and passes `/api` on to it. Put `DATABASE_URL`, `DEVICE_KEY` the two Google values and `RESEND_API_KEY` in `.env.production` (`AUTH_SECRET` is made the first time), check out the `frontend` repo next to this one, then run `hosting/deploy.sh`.

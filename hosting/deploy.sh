@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Puts ModTap online: database changes, then the API on Cloud Run, then the website on Cloudflare.
-# Needs backend/.env.production with DATABASE_URL and DEVICE_KEY. GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET turn on Google.
+# Needs backend/.env.production with DATABASE_URL and DEVICE_KEY. GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET turn on Google, RESEND_API_KEY turns on emails.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 project=adorio region=asia-southeast1 service=modtap site=https://modtap.oakar.dev
@@ -18,7 +18,7 @@ echo "API"
 gcloud iam service-accounts describe modtap-run@$project.iam.gserviceaccount.com --project $project >/dev/null 2>&1 ||
   gcloud iam service-accounts create modtap-run --project $project --display-name "ModTap API"
 secrets=""
-for name in DATABASE_URL DEVICE_KEY AUTH_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do
+for name in DATABASE_URL DEVICE_KEY AUTH_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY; do
   secret=modtap-$(tr 'A-Z_' 'a-z-' <<<"$name")
   value=$(node --env-file="$env_file" -p "process.env.$name ?? ''")
   stored=$(gcloud secrets versions access latest --secret "$secret" --project $project 2>/dev/null || true)
@@ -28,7 +28,8 @@ for name in DATABASE_URL DEVICE_KEY AUTH_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_S
     [ "$name" != AUTH_SECRET ] || [ -n "$value" ] || value=$(openssl rand -base64 32)
   fi
   if [ -z "$value" ]; then
-    case $name in GOOGLE_*) echo "  no $name, so logging in with Google stays off"; continue ;; esac
+    case $name in GOOGLE_*) echo "  no $name, so logging in with Google stays off"; continue ;;
+      RESEND_API_KEY) echo "  no $name, so emails stay off"; continue ;; esac
     echo "$name is missing in backend/.env.production"; exit 1
   fi
   gcloud secrets describe "$secret" --project $project >/dev/null 2>&1 ||

@@ -29,6 +29,7 @@ model User {
   ownBoxes      Box[]      @relation("owner")
   setupBoxes    Box[]      @relation("setup")
   boxSetups     BoxSetup[]
+  mailLinks     MailLink[]
 
   @@map("users")
 }
@@ -49,6 +50,8 @@ model Event {
   contact        String?
   eventtitle     String?       @db.VarChar(255)
   eventlocation  String?
+  /// How many can register online. Empty means no limit.
+  places         Int?
   users          User?         @relation(fields: [eventowner], references: [id], onDelete: Cascade, onUpdate: NoAction)
   attendees      Attendee[]
   history        History[]
@@ -65,6 +68,7 @@ model Attendee {
   eventid Int
   uid     Int
   status  AttendeeStatus
+  checkedInAt DateTime? @map("checkedinat")
   user    User           @relation(fields: [uid], references: [id], onDelete: Cascade)
   event   Event          @relation(fields: [eventid], references: [eventid], onDelete: Cascade)
 
@@ -137,6 +141,19 @@ model Verification {
 
   @@index([identifier])
   @@map("verifications")
+}
+
+/// A link sent by email, to set a new password ("reset") or to confirm the address ("confirm").
+model MailLink {
+  hash      String   @id @db.VarChar(64)
+  uid       Int
+  purpose   String   @db.VarChar(10)
+  email     String   @db.VarChar(254)
+  expiresat DateTime
+  user      User     @relation(fields: [uid], references: [id], onDelete: Cascade)
+
+  @@index([uid])
+  @@map("mail_links")
 }
 
 model Card {
