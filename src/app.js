@@ -18,6 +18,8 @@ export function createApp() {
     helmet({
       contentSecurityPolicy: {
         directives: {
+          // Reading codes with the camera runs WebAssembly.
+          "script-src": ["'self'", "'wasm-unsafe-eval'"],
           "img-src": ["'self'", "data:", "blob:", "https:"],
           // The local setup has no https, so browsers mustn't be told to switch to it.
           "upgrade-insecure-requests": null,
