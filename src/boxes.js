@@ -123,27 +123,31 @@ async function eventsToPick(uid) {
     .map(({ id, title, status, startDate, endDate, startTime, endTime }) => ({ id, title, status, startDate, endDate, startTime, endTime }));
 }
 
-async function newPass(box, uid, lifetime, siteUrl) {
-  const token = randomBytes(9).toString("base64url");
+// The same person on the same box keeps their code, so a phone that already has it open can go on.
+async function newPass({ boxid }, uid, lifetime, siteUrl) {
+  let expiresat = new Date(Date.now() + lifetime);
   await db.boxSetup.deleteMany({ where: { expiresat: { lt: new Date() } } });
-  await db.boxSetup.create({ data: { token, boxid: box.boxid, uid, expiresat: new Date(Date.now() + lifetime) } });
+  const open = uid !== null && (await db.boxSetup.findFirst({ where: { boxid, uid }, orderBy: { expiresat: "desc" } }));
+  if (open && open.expiresat > expiresat) ({ expiresat } = open);
+  const token = open ? open.token : randomBytes(9).toString("base64url");
+  await db.boxSetup.upsert({ where: { token }, create: { token, boxid, uid, expiresat }, update: { expiresat } });
   return { token, url: `${siteUrl}/setup/${token}` };
 }
 
 // A card tap shows that person's events on the box. Without a card, the code on the screen opens the same list on a phone.
 export async function startSetup(box, cardid, siteUrl) {
   if (!cardid) return { result: "phone", ...(await newPass(box, null, PHONE_PASS_LIFETIME_MS, siteUrl)) };
-  const user = await db.user.findUnique({ where: { cardid }, select: { uid: true, fname: true } });
+  const user = await db.user.findUnique({ where: { cardid }, select: { id: true, fname: true } });
   if (!user) return newClaim(cardid, siteUrl, box.boxid);
-  if (isClosedTo(box, user.uid)) return { result: "not_yours" };
+  if (isClosedTo(box, user.id)) return { result: "not_yours" };
   const reserved = reservedFor(box);
-  if (isInTheWay(box, user.uid, reserved)) {
+  if (isInTheWay(box, user.id, reserved)) {
     const { id, title, endDate, endTime } = reserved.event;
     return { result: "in_use", event: { id, title, endDate, endTime } };
   }
-  const events = await eventsToPick(user.uid);
-  const pass = await newPass(box, user.uid, events.length ? PASS_LIFETIME_MS : PHONE_PASS_LIFETIME_MS, siteUrl);
-  const current = box.event?.eventowner === user.uid ? (boxEvent(box)?.id ?? null) : null;
+  const events = await eventsToPick(user.id);
+  const pass = await newPass(box, user.id, events.length ? PASS_LIFETIME_MS : PHONE_PASS_LIFETIME_MS, siteUrl);
+  const current = box.event?.eventowner === user.id ? (boxEvent(box)?.id ?? null) : null;
   return { result: "events", name: user.fname, events, current, ...pass };
 }
 
@@ -157,9 +161,9 @@ async function readPass(token) {
 
 export async function setupPage(token, user) {
   const { box } = await readPass(token);
-  refuseIfTaken(box, user.uid);
-  const current = box.event?.eventowner === user.uid ? (boxEvent(box)?.id ?? null) : null;
-  return { box: { name: nameOf(box) }, current, events: await eventsToPick(user.uid) };
+  refuseIfTaken(box, user.id);
+  const current = box.event?.eventowner === user.id ? (boxEvent(box)?.id ?? null) : null;
+  return { box: { name: nameOf(box) }, current, events: await eventsToPick(user.id) };
 }
 
 export async function pickEvent(token, eventid, { user, boxid }) {
@@ -167,7 +171,7 @@ export async function pickEvent(token, eventid, { user, boxid }) {
   if (boxid !== undefined && pass.boxid !== boxid) throw new HttpError(410, RUN_OUT);
   const picker = user ?? pass.user;
   if (!picker) throw new HttpError(410, RUN_OUT);
-  refuseIfTaken(pass.box, picker.uid);
+  refuseIfTaken(pass.box, picker.id);
   const event = eventid === null ? null : await findOwnEvent(eventid, picker);
   if (event && toEvent(event).status === "ended") throw new HttpError(409, "This event is over. Pick another one.");
 
@@ -176,11 +180,11 @@ export async function pickEvent(token, eventid, { user, boxid }) {
   const box = await db.box.update({
     where: { boxid: pass.boxid },
     data: {
-      ownerid: pass.box.ownerid ?? picker.uid,
+      ownerid: pass.box.ownerid ?? picker.id,
       eventid: event?.eventid ?? null,
-      setupby: picker.uid,
+      setupby: picker.id,
       setupat: new Date(),
-      ...(pass.box.setupby !== picker.uid && { label: null }),
+      ...(pass.box.setupby !== picker.id && { label: null }),
     },
     include: { event: true },
   });

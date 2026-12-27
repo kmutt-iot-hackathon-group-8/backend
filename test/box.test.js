@@ -75,6 +75,70 @@ test("someone with an account links a new card by logging in", async () => {
   assert.equal((await box.scan(CARD)).data.result, "already_checked_in");
 });
 
+const minutesLeft = async (table, token) => ((await db[table].findUnique({ where: { token } })).expiresat - Date.now()) / 60_000;
+
+test("the same new card again keeps its code, with the full time to use it", async () => {
+  const owner = await signedUp();
+  const event = await ongoingEvent(owner);
+  const [box, other] = [await boxAt(owner, event), await boxAt(owner, event)];
+  const first = (await box.scan(CARD)).data;
+  await db.cardClaim.updateMany({ data: { expiresat: new Date(Date.now() + 5000) } });
+  const again = (await box.scan(CARD)).data;
+  assert.deepEqual([again.result, again.token, again.url], ["new_card", first.token, first.url]);
+  assert.ok((await minutesLeft("cardClaim", first.token)) > 9);
+
+  assert.notEqual((await box.scan(OTHER_CARD)).data.token, first.token);
+  assert.notEqual((await other.scan(CARD)).data.token, first.token);
+  assert.notEqual((await box.scan()).data.token, (await box.scan()).data.token);
+});
+
+test("a code that ran out isn't shown again", async () => {
+  const owner = await signedUp();
+  const box = await boxAt(owner, await ongoingEvent(owner));
+  const first = (await box.scan(CARD)).data;
+  await db.cardClaim.updateMany({ data: { expiresat: new Date(Date.now() - 1000) } });
+  const { token } = (await box.scan(CARD)).data;
+  assert.notEqual(token, first.token);
+  assert.equal((await browser().get(`/api/claims/${token}`)).status, 200);
+});
+
+test("the wrong person can log out and the link still works for someone new or another account", async () => {
+  const owner = await signedUp();
+  const event = await ongoingEvent(owner);
+  const box = await boxAt(owner, event);
+  const phone = await signedUp();
+  const friend = await signedUp();
+
+  const first = (await box.scan(CARD)).data;
+  await phone.post("/api/auth/logout");
+  assert.equal((await phone.get(`/api/claims/${first.token}`)).status, 200);
+  const signup = await phone.post("/api/auth/signup", {
+    firstName: "Niran", lastName: "New", email: "niran@example.com", password: "correct horse", claim: first.token,
+  });
+  assert.deepEqual([signup.status, signup.data.user.cardId, signup.data.claimed.event.id], [201, CARD, event.id]);
+
+  const second = (await box.scan(OTHER_CARD)).data;
+  await phone.post("/api/auth/logout");
+  const login = await phone.post("/api/auth/login", { email: friend.email, password: friend.password, claim: second.token });
+  assert.deepEqual([login.status, login.data.user.id, login.data.user.cardId], [200, friend.id, OTHER_CARD]);
+  assert.equal((await box.scan(OTHER_CARD)).data.result, "already_checked_in");
+});
+
+test("a link says whether it was used, ran out, or its card has an owner by now", async () => {
+  const owner = await signedUp();
+  const event = await ongoingEvent(owner);
+  const [box, other] = [await boxAt(owner, event), await boxAt(owner, event)];
+  const mali = await signedUp();
+  const says = async (token) => (await browser().get(`/api/claims/${token}`)).data.message;
+  const [used, taken, old] = [(await box.scan(CARD)).data.token, (await other.scan(CARD)).data.token, (await box.scan(OTHER_CARD)).data.token];
+  assert.equal((await mali.post(`/api/claims/${used}`)).status, 200);
+  await db.cardClaim.update({ where: { token: old }, data: { expiresat: new Date(Date.now() - 1000) } });
+  assert.match(await says(used), /already been used/);
+  assert.match(await says(taken), /already linked to an account/);
+  assert.match(await says(old), /run out/);
+  assert.match(await says("made-up"), /run out/);
+});
+
 test("a link from the box works once and runs out", async () => {
   const owner = await signedUp();
   const mali = await signedUp();

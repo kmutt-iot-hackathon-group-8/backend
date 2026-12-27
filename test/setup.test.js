@@ -178,6 +178,20 @@ test("someone with no events gets a code that lets them make one and use it", as
   assert.equal((await box.state()).data.event.title, "My first");
 });
 
+test("tapping the same card again keeps the setup code, so a page already open on a phone still works", async () => {
+  const mali = await withCard(CARD);
+  const box = await newBox();
+  const first = (await box.setup(CARD)).data;
+  const event = await onNow(mali, "My first");
+  const again = (await box.setup(CARD)).data;
+  assert.deepEqual([again.token, again.events.length], [first.token, 1]);
+  const { expiresat } = await db.boxSetup.findUnique({ where: { token: first.token } });
+  assert.ok(expiresat - Date.now() > 14 * 60_000, "the phone keeps the time it was given");
+  assert.equal(await db.boxSetup.count(), 1);
+  assert.equal((await mali.post(`/api/setups/${first.token}`, { eventId: event.id })).status, 200);
+  assert.notEqual((await box.setup()).data.token, (await box.setup()).data.token);
+});
+
 test("the phone page needs a login and only takes your own events", async () => {
   const owner = await signedUp();
   const theirs = await onNow(await signedUp(), "Theirs");

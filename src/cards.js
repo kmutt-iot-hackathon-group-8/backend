@@ -48,7 +48,7 @@ export async function shareAttendance(eventid, uid) {
 export async function shareCheckIn(eventid, uid) {
   const [event, user] = await Promise.all([
     db.event.findUnique({ where: { eventid }, select: { eventowner: true, eventtitle: true } }),
-    db.user.findUnique({ where: { uid }, select: { fname: true, lname: true } }),
+    db.user.findUnique({ where: { id: uid }, select: { fname: true, lname: true } }),
   ]);
   if (!event || !user) return;
   const about = { eventId: eventid, eventTitle: event.eventtitle };
@@ -59,33 +59,41 @@ export async function shareCheckIn(eventid, uid) {
 
 export async function setCard(tx, uid, cardid) {
   try {
-    return await tx.user.update({ where: { uid }, data: { cardid }, omit: { userpassword: true } });
+    return await tx.user.update({ where: { id: uid }, data: { cardid }, omit: { userpassword: true } });
   } catch (error) {
     if (isDuplicate(error)) throw new HttpError(409, "This card is already linked to another account.");
     throw error;
   }
 }
 
-export async function newClaim(cardid, siteUrl, boxid, eventid) {
-  const token = randomBytes(9).toString("base64url");
+// The same card on the same box keeps its code, so a phone that already scanned it isn't left with a dead link.
+export async function newClaim(cardid, siteUrl, boxid, eventid = null) {
+  const expiresat = new Date(Date.now() + CLAIM_LIFETIME_MS);
   await db.cardClaim.deleteMany({ where: { expiresat: { lt: new Date() } } });
-  await db.cardClaim.create({ data: { token, cardid: cardid ?? null, boxid, eventid, expiresat: new Date(Date.now() + CLAIM_LIFETIME_MS) } });
+  const open = cardid && (await db.cardClaim.findFirst({ where: { cardid, boxid, eventid, claimedby: null }, select: { token: true } }));
+  const token = open ? open.token : randomBytes(9).toString("base64url");
+  await db.cardClaim.upsert({ where: { token }, create: { token, cardid: cardid ?? null, boxid, eventid, expiresat }, update: { expiresat } });
   return { result: cardid ? "new_card" : "phone", token, url: `${siteUrl}/register?claim=${token}` };
 }
 
 export async function scanCard(cardid, siteUrl, boxid, event) {
   if (!event) return { result: "no_event" };
-  const user = cardid && (await db.user.findUnique({ where: { cardid }, select: { uid: true, fname: true } }));
+  const user = cardid && (await db.user.findUnique({ where: { cardid }, select: { id: true, fname: true } }));
   if (!user) return { ...(await newClaim(cardid, siteUrl, boxid, event.id)), event };
-  const isNew = await db.$transaction((tx) => checkIn(tx, user.uid, event.id, boxid));
-  if (isNew) await shareCheckIn(event.id, user.uid);
+  const isNew = await db.$transaction((tx) => checkIn(tx, user.id, event.id, boxid));
+  if (isNew) await shareCheckIn(event.id, user.id);
   return { result: isNew ? "checked_in" : "already_checked_in", name: user.fname, event };
 }
 
+const isOpen = (claim) => claim !== null && claim.claimedby === null && claim.expiresat >= new Date();
+const closed = (claim) =>
+  new HttpError(410, claim && claim.claimedby !== null ? "This link has already been used." : "This link has run out. Start again on the box to get a new one.");
+
 export async function readClaim(token) {
   const claim = await db.cardClaim.findUnique({ where: { token }, include: { event: true } });
-  if (!claim || claim.claimedby !== null || claim.expiresat < new Date()) {
-    throw new HttpError(410, "This link has run out. Start again on the box to get a new one.");
+  if (!isOpen(claim)) throw closed(claim);
+  if (claim.cardid && (await db.user.findUnique({ where: { cardid: claim.cardid }, select: { id: true } }))) {
+    throw new HttpError(410, "This card is already linked to an account. Tap it on the box to check in.");
   }
   return { hasCard: claim.cardid !== null, event: claim.event ? { id: claim.event.eventid, title: claim.event.eventtitle } : null };
 }
@@ -102,19 +110,17 @@ export async function useClaim(tx, uid, token) {
     where: { token, claimedby: null, expiresat: { gte: new Date() } },
     data: { claimedby: "" },
   });
-  if (count === 0) {
-    throw new HttpError(410, "This link has run out. Start again on the box to get a new one.");
-  }
+  if (count === 0) throw closed(await tx.cardClaim.findUnique({ where: { token } }));
   const claim = await tx.cardClaim.findUnique({ where: { token }, include: { event: true } });
   const user = claim.cardid
     ? await setCard(tx, uid, claim.cardid)
-    : await tx.user.findUniqueOrThrow({ where: { uid }, omit: { userpassword: true } });
+    : await tx.user.findUniqueOrThrow({ where: { id: uid }, omit: { userpassword: true } });
   await tx.cardClaim.update({ where: { token }, data: { claimedby: user.fname } });
   const isNew = claim.eventid !== null && (await checkIn(tx, uid, claim.eventid, claim.boxid));
   return { user, cardId: claim.cardid, isNew, claimed: { hasCard: claim.cardid !== null, event: claim.event && { id: claim.event.eventid, title: claim.event.eventtitle } } };
 }
 
 export async function shareClaim({ user, cardId, isNew, claimed }) {
-  if (cardId) notify(user.uid, "card-linked", { cardId });
-  if (isNew) await shareCheckIn(claimed.event.id, user.uid);
+  if (cardId) notify(user.id, "card-linked", { cardId });
+  if (isNew) await shareCheckIn(claimed.event.id, user.id);
 }

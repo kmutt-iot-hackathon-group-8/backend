@@ -3,11 +3,13 @@
 const streams = new Map();
 
 export function openStream(req, res) {
+  // The page can be gone by now, and then nothing would ever tell us to stop.
+  if (res.destroyed) return;
   res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "X-Accel-Buffering": "no" });
   res.write("retry: 2000\n\n");
   const heartbeat = setInterval(() => res.write(": still here\n\n"), 25_000);
-  streams.set(res, req.user?.uid);
-  req.on("close", () => {
+  streams.set(res, req.user?.id);
+  res.on("close", () => {
     clearInterval(heartbeat);
     streams.delete(res);
   });
