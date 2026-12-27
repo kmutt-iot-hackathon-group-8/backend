@@ -68,6 +68,12 @@ class Screens {
     Hold hold(lock_);
     mod_.touch(at.x - MOD_X, at.y);
   }
+  // She notices right away, before the answer is there.
+  void notice() {
+    Hold hold(lock_);
+    mod_.squash(-2.6f);
+    mod_.ripple(200);
+  }
   void holdMod() {
     Hold hold(lock_);
     mod_.hold();

@@ -17,6 +17,10 @@ const uint32_t READER_CHECK_MS = 5000, READER_RETRY_MS = 2000;
 const uint32_t RESULT_MS = 2800, PROBLEM_MS = 4000, CODE_MS = 120000, ANSWER_LIMIT_MS = 25000;
 const uint32_t SETTINGS_MS = 60000, SETTLE_MS = 350, PAT_MS = 400, WIFI_CHANGE_MS = 180000, DOT_MS = 20000, RECALIBRATE_HOLD_MS = 15000;
 const uint32_t CARD_GONE_MS = 900;
+// The waiting page only comes when an answer takes long, and then it stays long enough to read.
+const uint32_t BUSY_AFTER_MS = 500, BUSY_LEAST_MS = 700;
+// A shorter loss of the connection than this isn't worth another page.
+const uint32_t LOST_MS = 5000;
 
 TFT_eSPI tft;
 SPIClass touchBus(VSPI);
@@ -32,7 +36,10 @@ Mode mode = Mode::Waiting;
 uint32_t modeSince = 0, modeLimit = 0, readerCheckedAt = 0, wifiChangeAt = 0, changedAt = 0;
 ServerState state = {};
 Reply reply = {};
-String setupCard;
+String setupCard, askedCard;
+const char* busyWords = nullptr;
+uint32_t busyAt = 0, lastOnline = 0;
+bool askingAgain = false;
 bool wantsMenu = false, quiet = false, petting = false;
 int page = 0;
 
@@ -46,6 +53,7 @@ void enter(Mode next, uint32_t limit = 0) {
     changedAt = millis();
   }
   mode = next;
+  askingAgain = false;
   modeSince = millis();
   modeLimit = limit;
   server.hurry(next == Mode::SetupCode);
@@ -53,8 +61,9 @@ void enter(Mode next, uint32_t limit = 0) {
 
 Waiting whatToShow() {
   if (wifi.setupOpen()) return Waiting::WifiSetup;
-  if (!wifi.connected()) return Waiting::FindingWifi;
-  if (!state.online) return Waiting::FindingServer;
+  bool blip = lastOnline != 0 && millis() - lastOnline < LOST_MS;
+  if (!wifi.connected() && !blip) return Waiting::FindingWifi;
+  if (!state.online && !blip) return Waiting::FindingServer;
   return state.blocked ? Waiting::Blocked : Waiting::Ready;
 }
 
@@ -94,24 +103,54 @@ String newCard() {
 }
 
 void waitForAnswer(const char* words) {
-  screens.busy(words);
+  screens.notice();
+  busyWords = words;
+  busyAt = 0;
   enter(Mode::Asking, ANSWER_LIMIT_MS);
 }
 
 // An empty card is someone who has none with them.
 void askSetup(const String& card, bool menu) {
-  setupCard = card;
+  setupCard = askedCard = card;
   wantsMenu = menu;
   server.setup(card);
   waitForAnswer("One moment...");
 }
 
+bool goodAnswer() { return reply.answer == Answer::CheckedIn || reply.answer == Answer::AlreadyCheckedIn || reply.answer == Answer::Picked; }
+
+// The page already shows what this card gets, so it stays until the answer is a different one.
+bool cardIsOnScreen(const String& card) {
+  return card == askedCard && (mode == Mode::Result || mode == Mode::ClaimCode || mode == Mode::SetupCode);
+}
+
+void askAgain(const String& card) {
+  if (askingAgain || goodAnswer()) return;
+  if (reply.ask == Ask::Scan) server.scan(card);
+  else server.setup(card);
+  if (mode != Mode::Result) modeSince = millis();
+  askingAgain = true;
+}
+
+void checkAnswerAgain() {
+  static Reply fresh;
+  if (!askingAgain || !server.reply(fresh)) return;
+  askingAgain = false;
+  bool same = fresh.answer == reply.answer && fresh.count == reply.count && !strcmp(fresh.event, reply.event) && !strcmp(fresh.problem, reply.problem);
+  if (same || fresh.answer == Answer::Failed) return;
+  server.watchClaim("");
+  reply = fresh;
+  showReply();
+}
+
 void handleCard(const String& card) {
   Serial.println("[card] read");
+  if (cardIsOnScreen(card)) return askAgain(card);
   if (whatToShow() != Waiting::Ready || mode == Mode::Menu || mode == Mode::Stopping || mode == Mode::Choosing) return;
   server.watchClaim("");
   if (mode == Mode::Unlock) return askSetup(card, true);
   if (state.event[0] == 0) return askSetup(card, false);
+  askedCard = card;
   server.scan(card);
   waitForAnswer("Checking...");
 }
@@ -146,7 +185,7 @@ void showReply() {
     server.watchClaim(reply.token);
     return enter(Mode::ClaimCode, CODE_MS);
   }
-  bool good = reply.answer == Answer::CheckedIn || reply.answer == Answer::AlreadyCheckedIn || reply.answer == Answer::Picked;
+  bool good = goodAnswer();
   screens.result(reply);
   if (good) sounds.ok();
   else sounds.attention();
@@ -220,6 +259,7 @@ void handlePress(const Point& at) {
       petting = true;
     } else if (Screens::NO_CARD.has(at)) {
       if (state.event[0] == 0) return askSetup("", false);
+      askedCard = "";
       server.scan("");
       waitForAnswer("One moment...");
     }
@@ -278,7 +318,18 @@ void setup() {
 
 void loop() {
   delay(4);  // the time in which the screen gets drawn
-  bool stateChanged = server.state(state);
+  ServerState news;
+  bool eventChanged = false;
+  if (server.state(news)) {
+    // While the server can't be reached, the last known event stays.
+    if (news.online) {
+      eventChanged = strcmp(news.event, state.event) != 0;
+      state = news;
+    } else {
+      state.online = false;
+    }
+  }
+  if (wifi.connected() && state.online) lastOnline = millis();
   bool timeUp = modeLimit > 0 && millis() - modeSince > modeLimit;
 
   if (mode == Mode::ReaderLost) {
@@ -292,6 +343,12 @@ void loop() {
   }
 
   if (mode == Mode::Asking) {
+    if (busyWords && millis() - modeSince > BUSY_AFTER_MS) {
+      screens.busy(busyWords);
+      busyWords = nullptr;
+      busyAt = millis();
+    }
+    if (busyAt && millis() - busyAt < BUSY_LEAST_MS) return;
     if (server.reply(reply)) {
       showReply();
     } else if (timeUp) {
@@ -311,6 +368,8 @@ void loop() {
   } else petting = false;
   if (mode == Mode::Waiting && shown == Waiting::Ready && pad.heldFor(RECALIBRATE_HOLD_MS)) return setUpTouch();
 
+  checkAnswerAgain();
+
   if (mode == Mode::ClaimCode) {
     char name[64];
     if (server.claimedBy(reply.token, name, sizeof(name))) {
@@ -322,14 +381,14 @@ void loop() {
       server.watchClaim("");
       showWaiting();
     }
-  } else if (mode == Mode::SetupCode && stateChanged && state.event[0]) {
+  } else if (mode == Mode::SetupCode && eventChanged && state.event[0]) {
     reply = {};
     reply.answer = Answer::Picked;
     strlcpy(reply.event, state.event, sizeof(reply.event));
     showReply();
   } else if (mode != Mode::Waiting) {
     if (timeUp) showWaiting();
-  } else if (whatToShow() != shown || (stateChanged && shown == Waiting::Ready)) {
+  } else if (whatToShow() != shown || (eventChanged && shown == Waiting::Ready)) {
     if (shown != Waiting::Ready && whatToShow() == Waiting::Ready) sounds.readyOnce();
     showWaiting();
   } else if (shown == Waiting::WifiSetup && wifi.connected() && millis() - wifiChangeAt > WIFI_CHANGE_MS) {

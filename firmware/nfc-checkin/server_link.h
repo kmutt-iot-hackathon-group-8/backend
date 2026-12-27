@@ -25,6 +25,7 @@ struct Reply {
   char token[33];
   int current;
   int count;
+  uint32_t question;
   EventRow events[MAX_EVENTS];
 };
 
@@ -55,7 +56,8 @@ class ServerLink {
   void setup(const String& card) { ask(Ask::Setup, card.c_str()); }
   // Event 0 frees the box.
   void pick(const char* token, int event) { ask(Ask::Pick, token, event); }
-  bool reply(Reply& out) { return xQueueReceive(replies_, &out, 0); }
+  // Only the answer to the newest question counts.
+  bool reply(Reply& out) { return xQueueReceive(replies_, &out, 0) && out.question == newest_; }
   bool state(ServerState& out) { return xQueueReceive(states_, &out, 0); }
 
   // Asks for the box's event more often, while someone is choosing it on their phone.
@@ -76,13 +78,13 @@ class ServerLink {
   }
 
  private:
-  struct Question { Ask ask; char text[36]; int event; };
+  struct Question { Ask ask; char text[36]; int event; uint32_t number; };
   struct ClaimToken { char text[33]; };
   struct ClaimedBy { char token[33]; char name[64]; };
   static const uint32_t STATE_EVERY_MS = 5000, CLAIM_EVERY_MS = 1500, HURRY_EVERY_MS = 1500, RETRY_EVERY_MS = 2000;
 
   void ask(Ask what, const char* text, int event = 0) {
-    Question question = {what, "", event};
+    Question question = {what, "", event, ++newest_};
     strlcpy(question.text, text, sizeof(question.text));
     xQueueReset(replies_);
     xQueueOverwrite(questions_, &question);
@@ -258,6 +260,7 @@ class ServerLink {
   void fail(const Question& question) {
     reply_ = {};
     reply_.ask = question.ask;
+    reply_.question = question.number;
     reply_.answer = Answer::Failed;
     xQueueOverwrite(replies_, &reply_);
   }
@@ -281,6 +284,7 @@ class ServerLink {
 
     reply_ = {};
     reply_.ask = question.ask;
+    reply_.question = question.number;
     reply_.answer = question.ask == Ask::Pick && status == 200 ? Answer::Picked : readAnswer(status, answer["result"] | "");
     strlcpy(reply_.name, answer["name"] | "", sizeof(reply_.name));
     strlcpy(reply_.event, answer["event"]["title"] | "", sizeof(reply_.event));
@@ -339,6 +343,7 @@ class ServerLink {
   const char* factoryKey_;
   String address_, key_, keyName_;
   int failures_ = 0;
+  uint32_t newest_ = 0;
   bool known_ = false;
   volatile bool hurry_ = false;
   ServerState state_ = {};
