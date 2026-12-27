@@ -1,4 +1,5 @@
 #pragma once
+#include "mod_parts.h"
 #include "film.h"  // TODO(techdebt): The box is almost out of program space
 // TFT_eSPI hides the FS name that WebServer needs, so FS comes first.
 #include <FS.h>
@@ -64,30 +65,22 @@ class Mod {
   }
   // What she does depends on where she's touched. x and y are inside her picture.
   void touch(int x, int y) {
-    bool wasHead = onHead_ && reactUntil_ && reactAge_ < 0.7f;
-    onHead_ = false;
-    if (clip_ == film::Asleep) {
+    Part part = partAt(x, y);
+    bool again = part == part_ && reactUntil_ && reactAge_ < 0.7f;
+    part_ = part;
+    if (clip_ == film::Asleep && !reactUntil_) {
       // She wakes with a start. The film of her sleeping begins with her getting drowsy again.
-      onHead_ = y <= 66;
-      react(film::Surprised, Bits::None, 1.4f, 3.2f);
-    } else if (x < 62 && y > 112) {
-      swaySpeed_ += 200;
-      react(film::Pout, Bits::None, 1.8f, 1.8f);  // her tail
-    } else if (x > 132 && y > 96) react(film::Sparkle, Bits::Stars, 1.8f, 3.0f);  // high five
-    else if (y > 120) react(film::Laughing, Bits::Hearts, 1.8f, -3.0f);           // ticklish
-    else if (abs(x - 104) < 13 && abs(y - 96) < 11) react(film::Surprised, Bits::None, 1.2f, -2.4f);  // her nose
-    else if (y > 66) react(film::Shy, Bits::None, 2.2f, -1.0f);                  // her cheeks
-    else {
-      onHead_ = true;
-      // Quick taps leave each face time to be seen.
-      if (wasHead) return squash(-0.6f);
-      const HeadTap& tap = nextHeadTap();
-      react(tap.clip, tap.bits, tap.seconds, tap.force);
+      return react(film::Surprised, Bits::None, 1.4f, 3.2f);
     }
+    // Quick taps leave each face time to be seen.
+    if (again) return squash(-0.6f);
+    if (part == Part::Tail) swaySpeed_ += 200;
+    show(part == Part::Head ? nextHeadFace() : PART_FACES[(int)part - 1]);
   }
+  void notice() { show(Face::Shy); }
   // While the finger stays. On her head that's a pat.
   void hold() {
-    if (onHead_ && reactClip_ != film::Petted) react(film::Petted, Bits::Hearts, 1.2f, -1.6f);
+    if (part_ == Part::Head && reactClip_ != film::Petted) react(film::Petted, Bits::Hearts, 1.2f, -1.6f);
     if (reactUntil_) reactUntil_ = max(reactUntil_, clock_ + 0.7f);
   }
 
@@ -176,22 +169,27 @@ class Mod {
     reactClip_ = clip;
     reactBits_ = bits;
     reactUntil_ = clock_ + seconds;
+    Serial.printf("[mod] face %d\n", clip);
     squash(force);
     ripple(constrain(-force * 60, -160.0f, 160.0f));
   }
 
-  struct HeadTap {
-    film::Clip clip;
-    Bits bits;
-    float seconds, force;
-  };
+  void show(Face face) {
+    switch (face) {
+      case Face::Happy: return react(film::Happy, Bits::Hearts, 1.9f, 1.6f);
+      case Face::Wink: return react(film::Wink, Bits::Hearts, 1.6f, 0.9f);
+      case Face::Curious: return react(film::Curious, Bits::None, 1.8f, 0.9f);
+      case Face::Smug: return react(film::Smug, Bits::None, 2.1f, 1.1f);
+      case Face::Shy: return react(film::Shy, Bits::None, 2.2f, -1.0f);
+      case Face::Pout: return react(film::Pout, Bits::None, 1.8f, 1.8f);
+      case Face::Laughing: return react(film::Laughing, Bits::Hearts, 1.8f, -3.0f);
+      case Face::Sparkle: return react(film::Sparkle, Bits::Stars, 1.8f, 3.0f);
+      case Face::Surprised: return react(film::Surprised, Bits::None, 1.2f, -2.4f);
+    }
+  }
   // Goes through all of them in a random order, then starts over with another order.
-  const HeadTap& nextHeadTap() {
-    static constexpr int COUNT = 7;
-    static const HeadTap TAPS[COUNT] = {
-        {film::Shy, Bits::Hearts, 2.4f, -0.9f},  {film::Happy, Bits::Hearts, 1.9f, 1.6f},   {film::Wink, Bits::Stars, 1.6f, 0.9f},    {film::Laughing, Bits::None, 1.8f, -1.2f},
-        {film::Curious, Bits::None, 1.8f, 0.9f}, {film::Smug, Bits::Stars, 2.1f, 1.1f}, {film::Sparkle, Bits::Stars, 1.8f, 1.6f},
-    };
+  Face nextHeadFace() {
+    static constexpr int COUNT = sizeof(HEAD_FACES) / sizeof(HEAD_FACES[0]);
     static uint8_t left[COUNT], count = 0, last = COUNT;
     if (count == 0) {
       for (; count < COUNT; count++) left[count] = count;
@@ -200,7 +198,7 @@ class Mod {
     if (left[at] == last) at = (at + 1) % count;
     last = left[at];
     left[at] = left[--count];
-    return TAPS[last];
+    return HEAD_FACES[last];
   }
 
   static constexpr int POINTS = 64, FINE = 2, MOST_CROSSINGS = 6, MOST_BITS = 14;
@@ -388,7 +386,7 @@ class Mod {
   float crossing_[HEIGHT * FINE][MOST_CROSSINGS];
   Speck speck_[MOST_BITS];
   int specks_ = 0;
-  bool onHead_ = false;
+  Part part_ = Part::Tummy;
   film::Clip clip_ = film::Asleep, reactClip_ = film::Petted;
   Bits bits_ = Bits::None, reactBits_ = Bits::None;
   Shape shape_ = Shape::Circle;

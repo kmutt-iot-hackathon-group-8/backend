@@ -249,7 +249,7 @@ class Screens {
       mod_.ripple(200);
       return;
     }
-    mod_.touch(Mod::WIDTH / 2, 110);
+    mod_.notice();
     if (!isCode_) return;
     glow_ = 0.9f;
     codeEdge(TEAL);
