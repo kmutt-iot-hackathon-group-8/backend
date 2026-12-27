@@ -1,6 +1,6 @@
 import express, { Router } from "express";
 import { z } from "zod";
-import { boxesAt, boxName, changeBox, forgetBoxEvents } from "../boxes.js";
+import { boxesAt, boxName, changeBox, forgetBoxEvents, ownBoxInput, useOwnBox } from "../boxes.js";
 import { shareAttendance } from "../cards.js";
 import { db, isDuplicate } from "../db.js";
 import { byRelevance, eventInput, findEvent, findOwnEvent, toEvent, toRow, withCounts } from "../events.js";
@@ -143,6 +143,12 @@ events.delete("/:id/attendees/:uid", requireUser, async (req, res) => {
 events.get("/:id/boxes", requireUser, async (req, res) => {
   const { eventid } = await findOwnEvent(req.params.id, req.user);
   res.json({ boxes: await boxesAt(eventid) });
+});
+
+events.post("/:id/boxes", requireUser, async (req, res) => {
+  const event = await findOwnEvent(req.params.id, req.user);
+  const { boxId } = validate(ownBoxInput, req.body);
+  res.json(await useOwnBox(event, boxId));
 });
 
 events.patch("/:id/boxes/:boxid", requireUser, async (req, res) => {

@@ -4,8 +4,8 @@ import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { auth, hasGoogle } from "../auth.js";
-import { changeOwnBox, giveUpBox, ownBoxes, shareInput } from "../boxes.js";
-import { cardIdInput, setCard, shareClaim, useClaim } from "../cards.js";
+import { changeOwnBox, finishClaim, giveUpBox, ownBoxes, shareInput } from "../boxes.js";
+import { addCard, cardInput, cardNameInput, findUser, removeCard, renameCard, useClaim } from "../cards.js";
 import { db, isDuplicate } from "../db.js";
 import { byRelevance, toEvent, withCounts } from "../events.js";
 import { HttpError, idParam, validate } from "../http.js";
@@ -36,7 +36,8 @@ const profileInput = z.object({
 const SALT_ROUNDS = 10;
 const emailTaken = () => new HttpError(409, "This email already has an account.", { email: "This email already has an account" });
 
-const toUser = (row) => ({ id: row.id, firstName: row.fname, lastName: row.lname, email: row.email, cardId: row.cardid });
+const toUser = (row) => ({ id: row.id, firstName: row.fname, lastName: row.lname, email: row.email, cards: row.cards.map(({ id, cardid, name }) => ({ id, number: cardid, name })) });
+const sendUser = async (res, uid, status = 200) => res.status(status).json({ user: toUser(await findUser(db, uid)) });
 
 const tooMany = (req, res) => res.status(429).json({ message: "Too many tries. Wait 15 minutes, then try again." });
 
@@ -69,6 +70,7 @@ accounts.post("/auth/signup", signupLimit, async (req, res) => {
     try {
       created = await tx.user.create({
         data: { fname: input.firstName, lname: input.lastName, email: input.email, userpassword },
+        include: { cards: true },
       });
     } catch (error) {
       throw isDuplicate(error) ? emailTaken() : error;
@@ -78,23 +80,21 @@ accounts.post("/auth/signup", signupLimit, async (req, res) => {
     return { user: claim.user, claim };
   });
   await startSession(req, res, user.id);
-  if (claim) await shareClaim(claim);
-  res.status(201).json({ user: toUser(user), claimed: claim?.claimed });
+  res.status(201).json({ user: toUser(user), claimed: claim && (await finishClaim(claim)) });
 });
 
 const NOBODY = bcrypt.hashSync("no account has this password", SALT_ROUNDS);
 
 accounts.post("/auth/login", loginLimit, async (req, res) => {
   const input = validate(loginInput, req.body);
-  let user = await db.user.findFirst({ where: { email: { equals: input.email, mode: "insensitive" } } });
+  let user = await db.user.findFirst({ where: { email: { equals: input.email, mode: "insensitive" } }, include: { cards: { orderBy: { id: "asc" } } } });
   const matches = await bcrypt.compare(input.password, user?.userpassword ?? NOBODY);
   // Without a password of its own, an account was compared with the one above, so a match means nothing.
   if (!user?.userpassword || !matches) throw new HttpError(401, "Wrong email or password.");
   const claim = input.claim && (await db.$transaction((tx) => useClaim(tx, user.id, input.claim)));
   if (claim) user = claim.user;
   await startSession(req, res, user.id);
-  if (claim) await shareClaim(claim);
-  res.json({ user: toUser(user), claimed: claim?.claimed });
+  res.json({ user: toUser(user), claimed: claim && (await finishClaim(claim)) });
 });
 
 accounts.post("/auth/logout", async (req, res) => {
@@ -127,25 +127,31 @@ accounts.patch("/me", async (req, res) => {
     data.userpassword = await bcrypt.hash(input.newPassword, SALT_ROUNDS);
   }
   if (input.email && input.email !== req.user.email) data.emailVerified = false;
-  let user;
   try {
-    user = await db.user.update({ where: { id: req.user.id }, data });
+    await db.user.update({ where: { id: req.user.id }, data });
   } catch (error) {
     throw isDuplicate(error) ? emailTaken() : error;
   }
   if (input.newPassword) await endOtherSessions(req);
-  res.json({ user: toUser(user) });
+  await sendUser(res, req.user.id);
 });
 
-accounts.put("/me/card", async (req, res) => {
-  const { cardId } = validate(cardIdInput, req.body);
-  const user = await setCard(db, req.user.id, cardId);
-  notify(user.id, "card-linked", { cardId });
-  res.json({ user: toUser(user) });
+accounts.post("/me/cards", async (req, res) => {
+  const { cardId, name } = validate(cardInput, req.body);
+  await addCard(db, req.user.id, cardId, name);
+  notify(req.user.id, "card-linked", {});
+  await sendUser(res, req.user.id, 201);
 });
 
-accounts.delete("/me/card", async (req, res) => {
-  res.json({ user: toUser(await setCard(db, req.user.id, null)) });
+accounts.patch("/me/cards/:id", async (req, res) => {
+  const { name } = validate(cardNameInput, req.body);
+  await renameCard(req.user.id, idParam(req.params.id), name);
+  await sendUser(res, req.user.id);
+});
+
+accounts.delete("/me/cards/:id", async (req, res) => {
+  await removeCard(req.user.id, idParam(req.params.id));
+  await sendUser(res, req.user.id);
 });
 
 accounts.get("/me/boxes", async (req, res) => {

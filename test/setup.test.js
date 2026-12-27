@@ -13,7 +13,7 @@ const nextWeek = (owner, title = "Next week") => createdEvent(owner, { title, st
 
 async function withCard(cardId, details) {
   const person = await signedUp(details);
-  assert.equal((await person.put("/api/me/card", { cardId })).status, 200);
+  assert.equal((await person.post("/api/me/cards", { cardId })).status, 201);
   return person;
 }
 
@@ -210,7 +210,7 @@ test("a new card at setup gives a sign-up code, and works for setup straight aft
   const signup = await mali.post("/api/auth/signup", {
     firstName: "Mali", lastName: "T", email: "mali@example.com", password: "correct horse", claim: data.token,
   });
-  assert.deepEqual([signup.status, signup.data.user.cardId, signup.data.claimed.event], [201, CARD, null]);
+  assert.deepEqual([signup.status, signup.data.user.cards[0].number, signup.data.claimed.event], [201, CARD, null]);
   assert.equal((await box.claim(data.token)).data.done, true);
   assert.deepEqual((await box.setup(CARD)).data.events, []);
 });

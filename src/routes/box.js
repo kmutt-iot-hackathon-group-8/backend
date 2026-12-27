@@ -2,8 +2,8 @@ import { timingSafeEqual } from "node:crypto";
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
-import { boxEvent, boxSeen, boxState, findBox, pickEvent, registerBox, setupPage, startSetup } from "../boxes.js";
-import { claimProgress, readClaim, scanCard, shareClaim, tapInput, useClaim } from "../cards.js";
+import { boxEvent, boxSeen, boxState, findBox, finishClaim, pickEvent, registerBox, setupPage, startSetup } from "../boxes.js";
+import { claimProgress, readClaim, scanCard, tapInput, useClaim } from "../cards.js";
 import { config } from "../config.js";
 import { db } from "../db.js";
 import { HttpError, validate } from "../http.js";
@@ -91,6 +91,5 @@ claims.get("/:token", async (req, res) => {
 
 claims.post("/:token", requireUser, async (req, res) => {
   const claim = await db.$transaction((tx) => useClaim(tx, req.user.id, req.params.token));
-  await shareClaim(claim);
-  res.json({ claimed: claim.claimed });
+  res.json({ claimed: await finishClaim(claim) });
 });

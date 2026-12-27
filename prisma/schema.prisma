@@ -12,13 +12,15 @@ model User {
   fname         String     @db.VarChar(255)
   lname         String     @db.VarChar(255)
   email         String     @unique @db.VarChar(254)
-  cardid        String?    @unique @db.VarChar(32)
+  /// TODO(techdebt): The old card column is still there
+  oldCard       String?    @unique(map: "users_cardid_key") @map("cardid") @db.VarChar(32)
   /// Empty for people who only log in with Google.
   userpassword  String?    @db.VarChar(255)
   emailVerified Boolean    @default(false) @map("emailverified")
   image         String?
   createdAt     DateTime   @default(now()) @map("createdat")
   updatedAt     DateTime   @default(now()) @updatedAt @map("updatedat")
+  cards         Card[]
   attendees     Attendee[]
   events        Event[]
   history       History[]
@@ -135,6 +137,17 @@ model Verification {
 
   @@index([identifier])
   @@map("verifications")
+}
+
+model Card {
+  id     Int     @id @default(autoincrement())
+  cardid String  @unique @db.VarChar(32)
+  uid    Int
+  name   String? @db.VarChar(40)
+  user   User    @relation(fields: [uid], references: [id], onDelete: Cascade)
+
+  @@index([uid])
+  @@map("cards")
 }
 
 /// The link in the QR code the box shows for a card nobody owns yet.

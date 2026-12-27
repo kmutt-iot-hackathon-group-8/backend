@@ -1,5 +1,6 @@
 import { fromNodeHeaders } from "better-auth/node";
 import { auth } from "./auth.js";
+import { findUser } from "./cards.js";
 import { db } from "./db.js";
 import { HttpError } from "./http.js";
 
@@ -22,7 +23,7 @@ export const endOtherSessions = (req) => auth.api.revokeOtherSessions({ headers:
 
 export async function loadUser(req, res, next) {
   const session = req.headers.cookie && (await auth.api.getSession({ headers: fromNodeHeaders(req.headers) }));
-  if (session) req.user = (await db.user.findUnique({ where: { id: Number(session.user.id) }, omit: { userpassword: true } })) ?? undefined;
+  if (session) req.user = (await findUser(db, Number(session.user.id))) ?? undefined;
   next();
 }
 

@@ -21,7 +21,7 @@ test("a tap tells the organiser who came, and tells that person too", async () =
   const mali = await signedUp({ firstName: "Mali", lastName: "Suk" });
   const event = await ongoing(owner);
   const box = await boxAt(owner, event);
-  await mali.put("/api/me/card", { cardId: CARD });
+  await mali.post("/api/me/cards", { cardId: CARD });
   const door = await hears(owner, "check-in");
   const phone = await hears(mali, "checked-in");
   await box.scan(CARD);
@@ -44,7 +44,7 @@ test("nobody else hears who checked in", async () => {
   const stranger = await signedUp();
   const event = await ongoing(owner);
   const box = await boxAt(owner, event);
-  await mali.put("/api/me/card", { cardId: CARD });
+  await mali.post("/api/me/cards", { cardId: CARD });
   const others = await Promise.all([hears(stranger, "check-in"), hears(browser(), "check-in"), hears(stranger, "attendance")]);
   const door = await hears(owner, "check-in");
   await box.scan(CARD);
@@ -114,7 +114,7 @@ test("a page waiting for a new card hears when it's linked", async () => {
   const { token } = (await box.setup(CARD)).data;
   const linked = await hears(mali, "card-linked");
   await mali.post(`/api/claims/${token}`);
-  assert.deepEqual(await soon(linked.message), { cardId: CARD });
+  assert.deepEqual(await soon(linked.message), {});
 });
 
 test("a page that leaves before its live stream opens isn't kept", async () => {

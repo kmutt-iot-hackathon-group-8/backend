@@ -1,7 +1,7 @@
 // TODO(techdebt): Every box is built with the same factory key
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
-import { newClaim } from "./cards.js";
+import { findCardOwner, newClaim, shareClaim } from "./cards.js";
 import { config } from "./config.js";
 import { db } from "./db.js";
 import { byRelevance, findOwnEvent, toEvent } from "./events.js";
@@ -17,6 +17,7 @@ const PHONE_PASS_LIFETIME_MS = 15 * 60 * 1000;
 const RESERVED_MINUTES = 60;
 
 export const shareInput = z.object({ shared: z.boolean() });
+export const ownBoxInput = z.object({ boxId: z.number().int().positive() });
 
 export const boxName = z.object({
   name: z.string({ error: "Give the box a name" }).trim().min(1, "Give the box a name").max(40, "Keep the name under 40 characters"),
@@ -137,7 +138,7 @@ async function newPass({ boxid }, uid, lifetime, siteUrl) {
 // A card tap shows that person's events on the box. Without a card, the code on the screen opens the same list on a phone.
 export async function startSetup(box, cardid, siteUrl) {
   if (!cardid) return { result: "phone", ...(await newPass(box, null, PHONE_PASS_LIFETIME_MS, siteUrl)) };
-  const user = await db.user.findUnique({ where: { cardid }, select: { id: true, fname: true } });
+  const user = await findCardOwner(cardid);
   if (!user) return newClaim(cardid, siteUrl, box.boxid);
   if (isClosedTo(box, user.id)) return { result: "not_yours" };
   const reserved = reservedFor(box);
@@ -151,7 +152,20 @@ export async function startSetup(box, cardid, siteUrl) {
   return { result: "events", name: user.fname, events, current, ...pass };
 }
 
+// Whoever links a card at a free box may set that box up too: the code was on its screen.
+export async function finishClaim(claim) {
+  await shareClaim(claim);
+  const { user, boxid, claimed } = claim;
+  const box = claimed.hasCard && !claimed.event && boxid && (await db.box.findUnique({ where: { boxid }, include: { event: true } }));
+  const isOpen = box && !box.blocked && !currentEvent(box) && !isClosedTo(box, user.id);
+  return { ...claimed, setup: isOpen ? (await newPass(box, user.id, PHONE_PASS_LIFETIME_MS)).token : null };
+}
+
 const RUN_OUT = "This setup has run out. Start again on the box.";
+
+function refuseIfOver(event) {
+  if (event && toEvent(event).status === "ended") throw new HttpError(409, "This event is over. Pick another one.");
+}
 
 async function readPass(token) {
   const pass = await db.boxSetup.findUnique({ where: { token }, include: { box: { include: { event: true } }, user: true } });
@@ -173,26 +187,40 @@ export async function pickEvent(token, eventid, { user, boxid }) {
   if (!picker) throw new HttpError(410, RUN_OUT);
   refuseIfTaken(pass.box, picker.id);
   const event = eventid === null ? null : await findOwnEvent(eventid, picker);
-  if (event && toEvent(event).status === "ended") throw new HttpError(409, "This event is over. Pick another one.");
+  refuseIfOver(event);
 
   const { count } = await db.boxSetup.deleteMany({ where: { token } });
   if (count === 0) throw new HttpError(410, RUN_OUT);
+  return useFor(pass.box, event, picker.id);
+}
+
+async function useFor(before, event, uid) {
   const box = await db.box.update({
-    where: { boxid: pass.boxid },
+    where: { boxid: before.boxid },
     data: {
-      ownerid: pass.box.ownerid ?? picker.id,
+      ownerid: before.ownerid ?? uid,
       eventid: event?.eventid ?? null,
-      setupby: picker.id,
+      setupby: uid,
       setupat: new Date(),
-      ...(pass.box.setupby !== picker.id && { label: null }),
+      ...(before.setupby !== uid && { label: null }),
     },
     include: { event: true },
   });
   forgetBoxEvents();
-  if (pass.box.eventid !== box.eventid) tellOwner(pass.box);
+  if (before.eventid !== box.eventid) tellOwner(before);
   tellOwner(box);
   if (event) tellOwner(box, "box-added", { eventTitle: event.eventtitle, name: nameOf(box) });
   return boxState(box);
+}
+
+// For a box you own there's no need to stand next to it.
+export async function useOwnBox(event, boxid) {
+  const box = await db.box.findFirst({ where: { boxid, ownerid: event.eventowner, blocked: false }, include: { event: true } });
+  if (!box) throw new HttpError(404, "That box isn't yours any more.");
+  refuseIfOver(event);
+  const current = currentEvent(box);
+  if (current && current.id !== event.eventid) throw new HttpError(409, `This box is in use for "${current.title}". Stop using it there first.`);
+  return useFor(box, event, event.eventowner);
 }
 
 export async function boxesAt(eventid) {

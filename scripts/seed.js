@@ -7,7 +7,7 @@ const PASSWORD = "password123";
 const day = (offset) => new Date(Date.now() + offset * 86_400_000).toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" });
 
 if (process.argv.includes("--reset")) {
-  await db.$executeRaw`TRUNCATE users, events, attendees, history, sessions, card_claims, boxes, box_setups RESTART IDENTITY CASCADE`;
+  await db.$executeRaw`TRUNCATE users, cards, events, attendees, history, sessions, card_claims, boxes, box_setups RESTART IDENTITY CASCADE`;
 } else if ((await db.user.count()) > 0) {
   console.error("The database already has people in it. Use --reset to delete everything and start again.");
   process.exit(1);

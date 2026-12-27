@@ -9,7 +9,7 @@ test("signing up logs you in and never returns the password", async () => {
   const { status, data } = await mali.get("/api/auth/me");
   assert.equal(status, 200);
   assert.equal(data.user.email, "mali@example.com");
-  assert.equal(data.user.cardId, null);
+  assert.deepEqual(data.user.cards, []);
   assert.doesNotMatch(JSON.stringify(data), /password/i);
 });
 

@@ -57,7 +57,7 @@ void enter(Mode next, uint32_t limit = 0) {
   askingAgain = false;
   modeSince = millis();
   modeLimit = limit;
-  server.hurry(next == Mode::SetupCode);
+  server.hurry(next == Mode::SetupCode || next == Mode::Choosing);
 }
 
 Waiting whatToShow() {
@@ -404,7 +404,7 @@ void loop() {
       server.watchClaim("");
       showWaiting();
     }
-  } else if (mode == Mode::SetupCode && eventChanged && state.event[0]) {
+  } else if ((mode == Mode::SetupCode || (mode == Mode::Choosing && !wantsMenu)) && eventChanged && state.event[0]) {
     reply = {};
     reply.answer = Answer::Picked;
     strlcpy(reply.event, state.event, sizeof(reply.event));

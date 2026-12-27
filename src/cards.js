@@ -5,6 +5,7 @@ import { HttpError } from "./http.js";
 import { notify } from "./live.js";
 
 const CLAIM_LIFETIME_MS = 10 * 60 * 1000;
+const MOST_CARDS = 5;
 
 const cardId = z
   .string()
@@ -15,7 +16,12 @@ const cardId = z
 // Phones and some cards make up a new four-byte number starting with 08 for every tap (ISO 14443-3).
 const changesEveryTap = (id) => /^08(:[0-9A-F]{2}){3}$/.test(id);
 
-export const cardIdInput = z.object({
+const cardName = z.string().trim().max(40, "Keep the name under 40 characters").transform((name) => name || null);
+
+export const cardNameInput = z.object({ name: cardName });
+
+export const cardInput = z.object({
+  name: cardName.optional(),
   cardId: cardId.refine((id) => !changesEveryTap(id), "This card changes its number every time, so it can't be linked. Use another card."),
 });
 
@@ -57,14 +63,35 @@ export async function shareCheckIn(eventid, uid) {
   await shareAttendance(eventid, uid);
 }
 
-export async function setCard(tx, uid, cardid) {
+const withCards = { cards: { orderBy: { id: "asc" } } };
+
+export const findUser = (tx, uid) => tx.user.findUnique({ where: { id: uid }, include: withCards, omit: { userpassword: true } });
+
+export async function findCardOwner(cardid) {
+  if (!cardid) return null;
+  const card = await db.card.findUnique({ where: { cardid }, select: { user: { select: { id: true, fname: true } } } });
+  return card?.user ?? null;
+}
+
+export async function addCard(tx, uid, cardid, name = null) {
+  const cardTaken = () => new HttpError(409, "This card is already linked to another account. Remove it there first.");
+  const known = await tx.card.findUnique({ where: { cardid } });
+  if (known?.uid === uid) return;
+  if (known) throw cardTaken();
+  if ((await tx.card.count({ where: { uid } })) >= MOST_CARDS) throw new HttpError(409, `You can link up to ${MOST_CARDS} cards. Remove one first.`);
   try {
-    return await tx.user.update({ where: { id: uid }, data: { cardid }, omit: { userpassword: true } });
+    await tx.card.create({ data: { cardid, uid, name } });
   } catch (error) {
-    if (isDuplicate(error)) throw new HttpError(409, "This card is already linked to another account.");
-    throw error;
+    throw isDuplicate(error) ? cardTaken() : error;
   }
 }
+
+function refuseIfNotTheirs({ count }) {
+  if (count === 0) throw new HttpError(404, "That card isn't on your account any more.");
+}
+
+export const renameCard = async (uid, id, name) => refuseIfNotTheirs(await db.card.updateMany({ where: { id, uid }, data: { name } }));
+export const removeCard = async (uid, id) => refuseIfNotTheirs(await db.card.deleteMany({ where: { id, uid } }));
 
 // The same card on the same box keeps its code, so a phone that already scanned it isn't left with a dead link.
 export async function newClaim(cardid, siteUrl, boxid, eventid = null) {
@@ -78,7 +105,7 @@ export async function newClaim(cardid, siteUrl, boxid, eventid = null) {
 
 export async function scanCard(cardid, siteUrl, boxid, event) {
   if (!event) return { result: "no_event" };
-  const user = cardid && (await db.user.findUnique({ where: { cardid }, select: { id: true, fname: true } }));
+  const user = await findCardOwner(cardid);
   if (!user) return { ...(await newClaim(cardid, siteUrl, boxid, event.id)), event };
   const isNew = await db.$transaction((tx) => checkIn(tx, user.id, event.id, boxid));
   if (isNew) await shareCheckIn(event.id, user.id);
@@ -92,7 +119,7 @@ const closed = (claim) =>
 export async function readClaim(token) {
   const claim = await db.cardClaim.findUnique({ where: { token }, include: { event: true } });
   if (!isOpen(claim)) throw closed(claim);
-  if (claim.cardid && (await db.user.findUnique({ where: { cardid: claim.cardid }, select: { id: true } }))) {
+  if (await findCardOwner(claim.cardid)) {
     throw new HttpError(410, "This card is already linked to an account. Tap it on the box to check in.");
   }
   return { hasCard: claim.cardid !== null, event: claim.event ? { id: claim.event.eventid, title: claim.event.eventtitle } : null };
@@ -112,15 +139,14 @@ export async function useClaim(tx, uid, token) {
   });
   if (count === 0) throw closed(await tx.cardClaim.findUnique({ where: { token } }));
   const claim = await tx.cardClaim.findUnique({ where: { token }, include: { event: true } });
-  const user = claim.cardid
-    ? await setCard(tx, uid, claim.cardid)
-    : await tx.user.findUniqueOrThrow({ where: { id: uid }, omit: { userpassword: true } });
+  if (claim.cardid) await addCard(tx, uid, claim.cardid);
+  const user = await findUser(tx, uid);
   await tx.cardClaim.update({ where: { token }, data: { claimedby: user.fname } });
   const isNew = claim.eventid !== null && (await checkIn(tx, uid, claim.eventid, claim.boxid));
-  return { user, cardId: claim.cardid, isNew, claimed: { hasCard: claim.cardid !== null, event: claim.event && { id: claim.event.eventid, title: claim.event.eventtitle } } };
+  return { user, boxid: claim.boxid, isNew, claimed: { hasCard: claim.cardid !== null, event: claim.event && { id: claim.event.eventid, title: claim.event.eventtitle } } };
 }
 
-export async function shareClaim({ user, cardId, isNew, claimed }) {
-  if (cardId) notify(user.id, "card-linked", { cardId });
+export async function shareClaim({ user, isNew, claimed }) {
+  if (claimed.hasCard) notify(user.id, "card-linked", {});
   if (isNew) await shareCheckIn(claimed.event.id, user.id);
 }

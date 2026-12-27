@@ -20,7 +20,7 @@ export function useServer() {
     baseUrl = `http://127.0.0.1:${server.address().port}`;
   });
   beforeEach(async () => {
-    await db.$executeRaw`TRUNCATE users, events, attendees, history, sessions, logins, card_claims, boxes, box_setups RESTART IDENTITY CASCADE`;
+    await db.$executeRaw`TRUNCATE users, cards, events, attendees, history, sessions, logins, card_claims, boxes, box_setups RESTART IDENTITY CASCADE`;
     forgetBoxes();
   });
   after(async () => {

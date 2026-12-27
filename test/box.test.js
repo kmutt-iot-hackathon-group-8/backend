@@ -7,14 +7,15 @@ useServer();
 
 const CARD = "04:A1:B2:C3";
 const OTHER_CARD = "04:FF:EE:DD";
+const numbers = (user) => user.cards.map((card) => card.number);
 
 async function ongoingEvent(owner, title = "Open day") {
   return createdEvent(owner, { title, startDate: day(-1), endDate: day(1) });
 }
 
 async function withCard(person, cardId) {
-  const { status } = await person.put("/api/me/card", { cardId });
-  assert.equal(status, 200);
+  const { status } = await person.post("/api/me/cards", { cardId });
+  assert.equal(status, 201);
 }
 
 test("a known card checks in once", async () => {
@@ -60,7 +61,7 @@ test("a new card gives a link, and signing up through it links the card and chec
   });
   assert.equal(signup.status, 201);
   assert.equal(signup.data.claimed.event.title, "Open day");
-  assert.equal(signup.data.user.cardId, CARD);
+  assert.deepEqual(numbers(signup.data.user), [CARD]);
   assert.deepEqual((await box.claim(data.token)).data, { done: true, name: "Mali" });
   assert.equal((await mali.get(`/api/events/${event.id}`)).data.event.myStatus, "present");
 });
@@ -71,7 +72,7 @@ test("someone with an account links a new card by logging in", async () => {
   const box = await boxAt(owner, await ongoingEvent(owner));
   const { data } = await box.scan(CARD);
   const login = await browser().post("/api/auth/login", { email: mali.email, password: mali.password, claim: data.token });
-  assert.equal(login.data.user.cardId, CARD);
+  assert.deepEqual(numbers(login.data.user), [CARD]);
   assert.equal((await box.scan(CARD)).data.result, "already_checked_in");
 });
 
@@ -115,12 +116,12 @@ test("the wrong person can log out and the link still works for someone new or a
   const signup = await phone.post("/api/auth/signup", {
     firstName: "Niran", lastName: "New", email: "niran@example.com", password: "correct horse", claim: first.token,
   });
-  assert.deepEqual([signup.status, signup.data.user.cardId, signup.data.claimed.event.id], [201, CARD, event.id]);
+  assert.deepEqual([signup.status, numbers(signup.data.user), signup.data.claimed.event.id], [201, [CARD], event.id]);
 
   const second = (await box.scan(OTHER_CARD)).data;
   await phone.post("/api/auth/logout");
   const login = await phone.post("/api/auth/login", { email: friend.email, password: friend.password, claim: second.token });
-  assert.deepEqual([login.status, login.data.user.id, login.data.user.cardId], [200, friend.id, OTHER_CARD]);
+  assert.deepEqual([login.status, login.data.user.id, numbers(login.data.user)], [200, friend.id, [OTHER_CARD]]);
   assert.equal((await box.scan(OTHER_CARD)).data.result, "already_checked_in");
 });
 
@@ -165,10 +166,11 @@ test("one card can't belong to two people", async () => {
   const mali = await signedUp();
   const niran = await signedUp();
   await withCard(mali, CARD);
-  assert.equal((await niran.put("/api/me/card", { cardId: CARD })).status, 409);
-  assert.equal((await niran.put("/api/me/card", { cardId: "hello" })).status, 400);
-  assert.equal((await mali.delete("/api/me/card")).status, 200);
-  assert.equal((await niran.put("/api/me/card", { cardId: CARD })).status, 200);
+  assert.equal((await niran.post("/api/me/cards", { cardId: CARD })).status, 409);
+  assert.equal((await niran.post("/api/me/cards", { cardId: "hello" })).status, 400);
+  const [card] = (await mali.get("/api/auth/me")).data.user.cards;
+  assert.equal((await mali.delete(`/api/me/cards/${card.id}`)).status, 200);
+  assert.equal((await niran.post("/api/me/cards", { cardId: CARD })).status, 201);
 });
 
 test("the owner hears about a check-in straight away", async () => {
@@ -188,7 +190,7 @@ test("a box that only says hello leaves the database alone, so it can sleep", as
   const box = await boxAt(owner, await ongoingEvent(owner));
   await box.state();
   await db.$transaction(async (tx) => {
-    await tx.$executeRaw`LOCK TABLE boxes, box_setups, events, users IN ACCESS EXCLUSIVE MODE`;
+    await tx.$executeRaw`LOCK TABLE boxes, box_setups, events, users, cards IN ACCESS EXCLUSIVE MODE`;
     const answer = await Promise.race([box.state(), new Promise((resolve) => setTimeout(resolve, 1500, "waited for the database"))]);
     assert.equal(answer.data?.event.title, "Open day", String(answer));
   });
@@ -213,7 +215,7 @@ test("a guest without a card checks in with the code on the box, and gets no car
   const { data } = await box.scan();
   assert.equal(data.result, "phone");
   const mali = await signedUp({ firstName: "Mali", claim: data.token });
-  assert.equal((await mali.get("/api/auth/me")).data.user.cardId, null);
+  assert.deepEqual((await mali.get("/api/auth/me")).data.user.cards, []);
   assert.equal((await mali.get(`/api/events/${event.id}`)).data.event.myStatus, "present");
   assert.deepEqual((await box.claim(data.token)).data, { done: true, name: "Mali" });
 });
@@ -224,7 +226,7 @@ test("checking in by phone keeps the card you already have", async () => {
   const mali = await signedUp();
   await withCard(mali, CARD);
   await mali.post(`/api/claims/${(await box.scan()).data.token}`);
-  assert.equal((await mali.get("/api/auth/me")).data.user.cardId, CARD);
+  assert.deepEqual(numbers((await mali.get("/api/auth/me")).data.user), [CARD]);
 });
 
 test("a phone or card whose number changes every time gets the phone code instead of being linked", async () => {
@@ -233,6 +235,6 @@ test("a phone or card whose number changes every time gets the phone code instea
   const box = await boxAt(owner, await ongoingEvent(owner));
   assert.equal((await box.scan("08:12:34:56")).data.result, "phone");
   assert.equal((await box.setup("08:12:34:56")).data.result, "phone");
-  assert.equal((await owner.put("/api/me/card", { cardId: "08:12:34:56" })).status, 400);
+  assert.equal((await owner.post("/api/me/cards", { cardId: "08:12:34:56" })).status, 400);
   assert.equal((await box.scan("08:12:34:56:78:9A:BC")).data.result, "new_card");
 });

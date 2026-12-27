@@ -115,7 +115,7 @@ class Screens {
     Hold hold(lock_);
     mod_.become(Shape::Clover, 66, 0.5f);
     mod_.feel(film::Waiting);
-    Words next = {"Organiser's card", "Tap the card that set up this box"};
+    Words next = {"Organiser's card", "Tap a card of the person who set up this box"};
     next.corner = Corner::Close;
     play(MINT, next);
   }

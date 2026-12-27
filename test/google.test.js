@@ -16,7 +16,7 @@ test("someone new gets an account from Google and is logged in", async () => {
   assert.equal(url.host, "accounts.google.com");
   assert.equal(location, "/registered-events");
   const user = await me(person);
-  assert.deepEqual([user.firstName, user.lastName, user.email, user.cardId], ["Mali", "Suk", "mali@gmail.com", null]);
+  assert.deepEqual([user.firstName, user.lastName, user.email, user.cards], ["Mali", "Suk", "mali@gmail.com", []]);
   assert.equal((await person.get("/api/me/events/registered")).status, 200);
 });
 

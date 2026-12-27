@@ -1,5 +1,13 @@
 # Tech debt
 
+## The old card column is still there
+- Added: 2026-12-27
+- Where: prisma/schema.prisma (`User.oldCard`), prisma/migrations/8_several_cards
+- What was skipped: dropping `users.cardid`. Cards live in the `cards` table now.
+- Why: the version before this one still reads it while a new one is being put online
+- Risk: a card number stays in the database after its owner removes the card
+- Fix: once this version is online, add a migration that drops the column, and take `oldCard` out of the schema
+
 ## Nobody has tried the site on a real iPhone
 - Added: 2026-12-27
 - Where: the website, and the box's Wi-Fi page (firmware/nfc-checkin/wifi_page.h)
