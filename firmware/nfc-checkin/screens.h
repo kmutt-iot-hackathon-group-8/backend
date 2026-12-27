@@ -43,6 +43,7 @@ class Screens {
     if (view_ == View::Still) return;
     mod_.move(seconds);
     if (view_ == View::Corner) {
+      if (glow_ > 0 && (glow_ -= seconds) <= 0) codeEdge(LINE);
       mod_.drawSmall(now_.scene, now_.shape, [&](int y, int lines, uint16_t* pixels) {
         lines = min(lines, smallEnd_ - smallAt_.y - y);
         if (lines > 0) push(smallAt_.x, smallAt_.y + y, Mod::SMALL_WIDTH, lines, pixels);
@@ -67,12 +68,6 @@ class Screens {
   void touchMod(const Point& at) {
     Hold hold(lock_);
     mod_.touch(at.x - MOD_X, at.y);
-  }
-  // She notices right away, before the answer is there.
-  void notice() {
-    Hold hold(lock_);
-    mod_.squash(-2.6f);
-    mod_.ripple(200);
   }
   void holdMod() {
     Hold hold(lock_);
@@ -158,7 +153,7 @@ class Screens {
   void readerLost() { sorry(ROSE, "Card reader stopped", "Trying again. If this stays, unplug the box for 10 seconds."); }
   void blocked() { sorry(ROSE, "This box is turned off", "Ask the person you got it from"); }
 
-  void menu(const Reply& reply, bool quiet) {
+  void menu(const Reply& reply, bool quiet, const String& wifi) {
     Hold hold(lock_);
     list(PEACH, "Settings", menuRow(0).y);
     const char* labels[MENU_ROWS] = {reply.current ? "Change event" : "Choose an event", "Stop using this box", "Change Wi-Fi", quiet ? "Sound is off" : "Sound is on"};
@@ -170,6 +165,7 @@ class Screens {
       card(row, LINE, PEACH.scene);
       icon(icons[i], row.x + 24, row.y + row.h / 2, off ? EDGE : colors[i]);
       text(labels[i], row.x + 48, row.y + 18, FONT_TEXT, off ? SOFT : INK, WHITE, ML_DATUM);
+      if (i == 2) text(fit(wifi, 120, FONT_SMALL), row.x + row.w - 12, row.y + 18, FONT_SMALL, SOFT, WHITE, MR_DATUM);
     }
   }
 
@@ -223,13 +219,40 @@ class Screens {
   void phoneSetup(const char* url) { code(BLUE, url, "Set up", "Scan to pick your event on your phone"); }
   void noEvents(const char* url) { code(BUTTER, url, "No events", "Scan to make your first one"); }
 
-  void wifiSetup(const char* name, const String& password, bool canClose) {
+  void wifiInvite(const char* name, const char* password, bool canClose) {
     Hold hold(lock_);
     codePanel(DUSK, (String("WIFI:T:WPA;S:") + name + ";P:" + password + ";;").c_str(), canClose);
-    text(canClose ? "Wi-Fi" : "No Wi-Fi", SIDE, canClose ? 62 : 32, FONT_TEXT, INK, DUSK.scene);
-    paragraph("Scan to join the box, then pick your Wi-Fi", SIDE, 120, 88, FONT_SMALL, INK, DUSK.scene, 5);
-    text("Password", SIDE, 194, FONT_SMALL, INK, DUSK.scene);
-    text(password, SIDE, 216, FONT_TEXT, INK, DUSK.scene);
+    text("Step 1 of 2", SIDE, 66, FONT_SMALL, SOFT, DUSK.scene);
+    paragraph("Scan with your phone to join the box", SIDE, 106, 92, FONT_SMALL, INK, DUSK.scene, 4);
+    text("Or join", SIDE, 158, FONT_SMALL, SOFT, DUSK.scene);
+    text(name, SIDE, 174, FONT_SMALL, INK, DUSK.scene);
+    text("Password", SIDE, 200, FONT_SMALL, SOFT, DUSK.scene);
+    text(password, SIDE, 216, FONT_SMALL, INK, DUSK.scene);
+  }
+  void wifiChoose(bool canClose) {
+    Hold hold(lock_);
+    codePanel(MINT, "http://192.168.4.1", canClose);
+    text("Step 2 of 2", SIDE, 66, FONT_SMALL, SOFT, MINT.scene);
+    paragraph("Pick your Wi-Fi on your phone", SIDE, 98, 92, FONT_SMALL, INK, MINT.scene, 3);
+    paragraph("No page? Scan this", SIDE, 144, 92, FONT_SMALL, SOFT, MINT.scene, 2);
+    smallMod(SIDE - Mod::SMALL_WIDTH / 2, 240 - Mod::SMALL_HEIGHT, 240);
+  }
+  void wifiJoining(const char* name) { busy((String("Trying ") + letters::readable(name)).c_str()); }
+  void wifiJoined(const char* name) { good(GREEN, film::Happy, "Connected!", "The box is on " + letters::readable(name)); }
+  void wifiFailed(const char* why) { sorry(BUTTER, "Not connected", why); }
+
+  // For a card or a press that changes nothing on the page. On a code page she winks and the code's edge lights up.
+  void nod() {
+    Hold hold(lock_);
+    if (view_ != View::Corner) {
+      mod_.squash(-2.6f);
+      mod_.ripple(200);
+      return;
+    }
+    mod_.touch(Mod::WIDTH / 2, 110);
+    if (!isCode_) return;
+    glow_ = 0.9f;
+    codeEdge(TEAL);
   }
 
  private:
@@ -307,6 +330,8 @@ class Screens {
   // A plain page, without the counter.
   void still(const Theme& theme) {
     view_ = View::Still;
+    isCode_ = false;
+    glow_ = 0;
     flooding_ = false;
     now_ = next_ = {theme.scene, theme.shape, theme.scene};
     tft_.fillRect(0, 0, 320, 240, theme.scene);
@@ -503,7 +528,8 @@ class Screens {
   // Phones need a light margin around the code, so it sits on a white card.
   void codePanel(const Theme& theme, const char* content, bool canClose) {
     still(theme);
-    card({6, 13, 214, 214}, LINE, theme.scene);
+    card(CODE, LINE, theme.scene);
+    isCode_ = true;
     static TFT_eSPI* target;
     target = &tft_;
     esp_qrcode_config_t config = ESP_QRCODE_CONFIG_DEFAULT();
@@ -521,7 +547,12 @@ class Screens {
     if (canClose) cross(284, 34, INK, theme.scene);
   }
 
+  void codeEdge(uint16_t color) {
+    for (int i = 0; i < 3; i++) tft_.drawRoundRect(CODE.x + i, CODE.y + i, CODE.w - 2 * i, CODE.h - 2 * i, 14 - i, i == 2 && color == LINE ? WHITE : color);
+  }
+
   static constexpr int PANEL_SIZE = 226;
+  static constexpr Area CODE = {6, 13, 214, 214};
   TFT_eSPI& tft_;
   TFT_eSprite* canvas_;
   SemaphoreHandle_t lock_ = nullptr;
@@ -532,7 +563,8 @@ class Screens {
   View view_ = View::Still;
   Point smallAt_ = {};
   int smallEnd_ = 240;
-  bool flooding_ = false;
+  bool flooding_ = false, isCode_ = false;
+  float glow_ = 0;
   float reach_ = 0, floodAge_ = 0;
   int fade_ = FADE_STEPS;
 };

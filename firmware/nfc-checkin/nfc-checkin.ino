@@ -15,7 +15,7 @@ const int TOUCH_MOSI = 32, TOUCH_MISO = 39, TOUCH_CLK = 25, TOUCH_CS_PIN = 33;
 
 const uint32_t READER_CHECK_MS = 5000, READER_RETRY_MS = 2000;
 const uint32_t RESULT_MS = 2800, PROBLEM_MS = 4000, CODE_MS = 120000, ANSWER_LIMIT_MS = 25000;
-const uint32_t SETTINGS_MS = 60000, SETTLE_MS = 350, PAT_MS = 400, WIFI_CHANGE_MS = 180000, DOT_MS = 20000, RECALIBRATE_HOLD_MS = 15000;
+const uint32_t SETTINGS_MS = 60000, SETTLE_MS = 350, PAT_MS = 400, WIFI_CHANGE_MS = 120000, DOT_MS = 20000, RECALIBRATE_HOLD_MS = 15000;
 const uint32_t CARD_GONE_MS = 900;
 // The waiting page only comes when an answer takes long, and then it stays long enough to read.
 const uint32_t BUSY_AFTER_MS = 500, BUSY_LEAST_MS = 700;
@@ -45,6 +45,7 @@ int page = 0;
 
 enum class Waiting { Ready, FindingServer, FindingWifi, WifiSetup, Blocked };
 Waiting shown;
+WifiLink::Step shownStep;
 
 void enter(Mode next, uint32_t limit = 0) {
   // A press meant for the page before, or the second half of a double press, must not land on this one.
@@ -67,9 +68,24 @@ Waiting whatToShow() {
   return state.blocked ? Waiting::Blocked : Waiting::Ready;
 }
 
+void showWifiSetup() {
+  shownStep = wifi.step();
+  wifiChangeAt = millis();
+  if (shownStep == WifiLink::Step::Invite) screens.wifiInvite(wifi.setupName(), wifi.setupPassword(), wifi.canCancel());
+  else if (shownStep == WifiLink::Step::Choose) screens.wifiChoose(wifi.canCancel());
+  else if (shownStep == WifiLink::Step::Joining) screens.wifiJoining(wifi.target());
+  else if (shownStep == WifiLink::Step::Joined) {
+    screens.wifiJoined(wifi.target());
+    sounds.ok();
+  } else {
+    screens.wifiFailed(wifi.trouble());
+    sounds.attention();
+  }
+}
+
 void showWaiting() {
   shown = whatToShow();
-  if (shown == Waiting::WifiSetup) screens.wifiSetup(wifi.setupName(), wifi.setupPassword(), wifi.connected());
+  if (shown == Waiting::WifiSetup) showWifiSetup();
   else if (shown == Waiting::Ready) screens.ready(state);
   else if (shown == Waiting::Blocked) screens.blocked();
   else screens.connecting(shown == Waiting::FindingServer);
@@ -103,7 +119,7 @@ String newCard() {
 }
 
 void waitForAnswer(const char* words) {
-  screens.notice();
+  screens.nod();
   busyWords = words;
   busyAt = 0;
   enter(Mode::Asking, ANSWER_LIMIT_MS);
@@ -136,7 +152,8 @@ void checkAnswerAgain() {
   static Reply fresh;
   if (!askingAgain || !server.reply(fresh)) return;
   askingAgain = false;
-  bool same = fresh.answer == reply.answer && fresh.count == reply.count && !strcmp(fresh.event, reply.event) && !strcmp(fresh.problem, reply.problem);
+  // Another code means the one on the screen has run out.
+  bool same = fresh.answer == reply.answer && !strcmp(fresh.token, reply.token) && fresh.count == reply.count && !strcmp(fresh.event, reply.event) && !strcmp(fresh.problem, reply.problem);
   if (same || fresh.answer == Answer::Failed) return;
   server.watchClaim("");
   reply = fresh;
@@ -145,8 +162,12 @@ void checkAnswerAgain() {
 
 void handleCard(const String& card) {
   Serial.println("[card] read");
-  if (cardIsOnScreen(card)) return askAgain(card);
-  if (whatToShow() != Waiting::Ready || mode == Mode::Menu || mode == Mode::Stopping || mode == Mode::Choosing) return;
+  if (cardIsOnScreen(card)) {
+    screens.nod();
+    if (mode != Mode::Result) sounds.ok();
+    return askAgain(card);
+  }
+  if (whatToShow() != Waiting::Ready || mode == Mode::Menu || mode == Mode::Stopping || mode == Mode::Choosing) return screens.nod();
   server.watchClaim("");
   if (mode == Mode::Unlock) return askSetup(card, true);
   if (state.event[0] == 0) return askSetup(card, false);
@@ -166,7 +187,7 @@ void showEvents() {
 }
 
 void showMenu() {
-  screens.menu(reply, quiet);
+  screens.menu(reply, quiet, WiFi.SSID());
   enter(Mode::Menu, SETTINGS_MS);
 }
 
@@ -208,7 +229,6 @@ void handleMenuPress(const Point& at) {
     }
     if (i == 2) {
       wifi.change(true);
-      wifiChangeAt = millis();
       screens.busy("One moment...");
       return enter(Mode::Waiting);
     }
@@ -264,7 +284,10 @@ void handlePress(const Point& at) {
       waitForAnswer("One moment...");
     }
   } else if (mode == Mode::Waiting && shown == Waiting::WifiSetup) {
-    if (corner && wifi.connected()) wifi.change(false);
+    if (corner && wifi.canCancel() && shownStep != WifiLink::Step::Joined) {
+      wifi.change(false);
+      screens.busy("One moment...");
+    }
   } else if (mode == Mode::Result) {
     showWaiting();
   } else if (wantsMenu && reply.answer == Answer::Events && ((mode == Mode::Choosing || mode == Mode::Stopping) ? Screens::BACK.has(at) : mode == Mode::SetupCode && corner)) {
@@ -388,10 +411,10 @@ void loop() {
     showReply();
   } else if (mode != Mode::Waiting) {
     if (timeUp) showWaiting();
-  } else if (whatToShow() != shown || (eventChanged && shown == Waiting::Ready)) {
+  } else if (whatToShow() != shown || (eventChanged && shown == Waiting::Ready) || (shown == Waiting::WifiSetup && wifi.step() != shownStep)) {
     if (shown != Waiting::Ready && whatToShow() == Waiting::Ready) sounds.readyOnce();
     showWaiting();
-  } else if (shown == Waiting::WifiSetup && wifi.connected() && millis() - wifiChangeAt > WIFI_CHANGE_MS) {
+  } else if (shown == Waiting::WifiSetup && shownStep == WifiLink::Step::Invite && wifi.canCancel() && millis() - wifiChangeAt > WIFI_CHANGE_MS) {
     wifi.change(false);
   }
 

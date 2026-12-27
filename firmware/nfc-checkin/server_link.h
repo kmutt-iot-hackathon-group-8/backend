@@ -99,6 +99,15 @@ class ServerLink {
     http_.setTimeout(6000);
     for (;;) {
       wifi_.run();
+      // The setup page needs quick answers, so the server waits. It may be found elsewhere on the new network.
+      if (wifi_.setupOpen()) {
+        if (!wifi_.connected()) {
+          report({});
+          address_ = "";
+        }
+        vTaskDelay(pdMS_TO_TICKS(5));
+        continue;
+      }
       if (!wifi_.connected()) {
         report({});
         Question dropped;

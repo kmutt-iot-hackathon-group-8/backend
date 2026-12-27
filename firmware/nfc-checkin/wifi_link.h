@@ -1,65 +1,75 @@
 #pragma once
+#include <ArduinoJson.h>
 #include <DNSServer.h>
 #include <ESPmDNS.h>
 #include <Preferences.h>
 #include <WebServer.h>
 #include <WiFi.h>
 #include <vector>
+#include "wifi_page.h"
 
-// Joins the strongest network it knows. When there's none, it opens its own network with a
-// page where you pick one, so the box can move somewhere new without a computer.
+// Joins a network it knows, the one picked last before all others. When there's none, it opens its
+// own network with a page where you pick one, so the box can move somewhere new without a computer.
 class WifiLink {
  public:
   struct Network {
     String name;
     String password;
   };
+  // Where the setup is: waiting for a phone, waiting for a pick, trying it, and how that went.
+  enum class Step : uint8_t { Invite, Choose, Joining, Joined, Failed };
 
   void begin(const std::vector<Network>& builtIn) {
     builtIn_ = builtIn;
-    for (int i = 0; i < 6; i++) setupPassword_ += String(esp_random() % 10);
-    setupPassword_ += String(10 + esp_random() % 90);
     WiFi.persistent(false);
     WiFi.setAutoReconnect(true);
     WiFi.mode(WIFI_STA);
     WiFi.setSleep(false);
+    WiFi.onEvent([this](arduino_event_id_t, arduino_event_info_t info) {
+      uint8_t reason = info.wifi_sta_disconnected.reason;
+      if (reason == WIFI_REASON_ASSOC_LEAVE) return;
+      Serial.printf("[wifi] turned away, reason %d\n", reason);
+      // One failed try gives several reasons, so the ones that say something are counted.
+      if (reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT || reason == WIFI_REASON_HANDSHAKE_TIMEOUT || reason == WIFI_REASON_AUTH_FAIL) badPassword_ = badPassword_ + 1;
+      if (reason == WIFI_REASON_NO_AP_FOUND) missing_ = missing_ + 1;
+    }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+    nameSetup();
+    addPages();
     lostAt_ = millis();
   }
 
-  // Call often. Blocks for a few seconds while it looks for a network.
+  // Call often. Blocks for a few seconds while it looks for a network it knows.
   void run() {
-    if (WiFi.status() == WL_CONNECTED) {
+    if (setupOpen_) return runSetup();
+    if (changing_) return openSetup(true);
+    if (connected()) {
       lostAt_ = 0;
-      if (changing_) {
-        if (!setupOpen_) {
-          listNetworks();
-          openSetup();
-        }
-        serveSetup();
-      } else if (setupOpen_) {
-        closeSetup();
-      }
       return;
     }
     if (lostAt_ == 0) lostAt_ = millis();
-    if (setupOpen_) {
-      if (serveSetup()) return;
-      if (WiFi.softAPgetStationNum() > 0 || millis() - lastTry_ < 20000) return;
-    }
     joinKnown();
-    if (WiFi.status() != WL_CONNECTED && !setupOpen_ && millis() - lostAt_ > 15000) openSetup();
+    if (!connected() && millis() - lostAt_ > 15000) openSetup(false);
   }
 
-  // Opens the setup page although the box is online, to move it to another network.
+  // Opens the setup although the box has Wi-Fi, to move it to another network. False goes back to the one it had.
   void change(bool on) { changing_ = on; }
 
   bool connected() const { return WiFi.status() == WL_CONNECTED; }
   bool setupOpen() const { return setupOpen_; }
-  const char* setupName() const { return "ModTap box"; }
-  const String& setupPassword() const { return setupPassword_; }
+  bool canCancel() const { return byChoice_; }
+  Step step() const { return step_; }
+  const char* target() const { return target_; }
+  const char* trouble() const { return trouble_; }
+  const char* setupName() const { return setupName_; }
+  const char* setupPassword() const { return setupPassword_; }
 
  private:
   static const int MAX_SAVED = 5;
+  static const uint32_t JOIN_MS = 20000, JOINED_MS = 7000, FAILED_MS = 6000, RETRY_KNOWN_MS = 30000, PHONE_GONE_MS = 8000;
+  struct Found {
+    String name;
+    int bars, lock;  // lock: 0 open, 1 a password, 2 also a user name
+  };
 
   std::vector<Network> known() {
     std::vector<Network> all;
@@ -91,127 +101,220 @@ class WifiLink {
     store.end();
   }
 
-  // True after it tried the network that was just picked.
-  bool serveSetup() {
-    dns_.processNextRequest();
-    web_.handleClient();
-    if (!tryNow_ || millis() - tryNowAt_ <= 1000) return false;
-    tryNow_ = false;
-    changing_ = false;
-    joinKnown();
-    return true;
+  // Each box has a name and a password of its own that stay the same, because phones remember them.
+  void nameSetup() {
+    snprintf(setupName_, sizeof(setupName_), "ModTap %04X", (unsigned)(ESP.getEfuseMac() >> 32) & 0xFFFF);
+    Preferences store;
+    store.begin("box", false);
+    String password = store.getString("setup", "");
+    if (password.length() != 8) {
+      password = String(10000000 + esp_random() % 90000000);
+      store.putString("setup", password);
+    }
+    store.end();
+    strlcpy(setupPassword_, password.c_str(), sizeof(setupPassword_));
   }
 
-  void listNetworks() {
-    int found = WiFi.scanNetworks();
-    found_.clear();
-    for (int i = 0; i < found; i++) {
-      bool listed = WiFi.SSID(i).length() == 0;
-      for (const String& name : found_) listed |= name == WiFi.SSID(i);
-      if (!listed) found_.push_back(WiFi.SSID(i));  // strongest first
-    }
+  // Tries in the background would keep the box's own network from answering the phone.
+  void stopTrying() {
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect();
   }
 
   void joinKnown() {
     lastTry_ = millis();
+    WiFi.setAutoReconnect(true);
     WiFi.disconnect();
-    listNetworks();
-    // The one that was just picked goes before stronger ones.
-    std::vector<String> order = found_;
-    for (size_t i = 0; i < order.size(); i++) {
-      if (order[i] == picked_) std::swap(order[0], order[i]);
-    }
-    for (const String& name : order) {
-      for (const Network& network : known()) {
-        if (network.name != name) continue;
-        Serial.printf("[wifi] joining %s\n", name.c_str());
-        WiFi.begin(network.name.c_str(), network.password.c_str());
-        if (WiFi.waitForConnectResult(12000) == WL_CONNECTED) {
-          WiFi.scanDelete();
-          Serial.printf("[wifi] connected, address %s\n", WiFi.localIP().toString().c_str());
-          MDNS.end();
-          MDNS.begin("modtap-box");
-          failed_ = "";
-          lastTry_ = millis();
-          return;
-        }
-        failed_ = name;
-        WiFi.disconnect();
-      }
-    }
+    int count = WiFi.scanNetworks();
+    std::vector<String> near;
+    for (int i = 0; i < count; i++) near.push_back(WiFi.SSID(i));
     WiFi.scanDelete();
+    for (const Network& network : known()) {
+      if (std::find(near.begin(), near.end(), network.name) == near.end()) continue;
+      Serial.printf("[wifi] joining %s\n", network.name.c_str());
+      WiFi.begin(network.name.c_str(), network.password.c_str());
+      if (WiFi.waitForConnectResult(15000) == WL_CONNECTED) return joined();
+      WiFi.disconnect();
+    }
+    if (setupOpen_) stopTrying();
     lastTry_ = millis();
     Serial.println("[wifi] no known network answered");
   }
 
-  void openSetup() {
+  void joined() {
+    Serial.printf("[wifi] connected, address %s\n", WiFi.localIP().toString().c_str());
+    MDNS.end();
+    MDNS.begin("modtap-box");
+  }
+
+  void openSetup(bool byChoice) {
     Serial.println("[wifi] opening setup");
+    byChoice_ = byChoice;
+    if (!connected()) stopTrying();
     WiFi.mode(WIFI_AP_STA);
-    WiFi.softAP(setupName(), setupPassword_.c_str());
+    WiFi.softAP(setupName_, setupPassword_);
     dns_.start(53, "*", WiFi.softAPIP());
-    web_.on("/save", HTTP_POST, [this]() {
-      Network added = {web_.arg("name"), web_.arg("password")};
-      if (added.name.length() == 0 || added.name.length() > 32 || added.password.length() > 63) {
-        web_.send(400, "text/html", page("<p>Pick a network first.</p><a href='/'>Back</a>"));
-        return;
-      }
-      save(added);
-      picked_ = added.name;
-      failed_ = "";
-      web_.send(200, "text/html", page("<p>Saved. The box is joining <b>" + escape(added.name) +
-                                       "</b> now.</p><p>If its screen shows this setup again, the password was wrong.</p>"));
-      tryNow_ = true;
-      tryNowAt_ = millis();
-    });
-    // Phones open the page by themselves when every address leads to it.
-    web_.onNotFound([this]() {
-      String options;
-      for (const String& name : found_) options += "<option>" + escape(name) + "</option>";
-      String problem = failed_.length() ? "<p class=bad>Couldn't join " + escape(failed_) + ". Check the password.</p>" : "";
-      web_.send(200, "text/html", page(problem +
-        "<form method=post action=/save><label>Wi-Fi network<select name=name>" + options +
-        "</select></label><label>Password<input name=password type=password maxlength=63 autocomplete=off></label>"
-        "<button>Connect the box</button></form><p>Only 2.4 GHz networks show up here.</p>"));
-    });
     web_.begin();
+    lastTry_ = phoneAt_ = millis();
+    wantsJoin_ = scanning_ = false;
+    trouble_ = "";
+    step_ = Step::Invite;
     setupOpen_ = true;
+    startScan();
   }
 
   void closeSetup() {
+    Serial.println("[wifi] closing setup");
     web_.stop();
     dns_.stop();
     WiFi.softAPdisconnect(true);
     WiFi.mode(WIFI_STA);
-    setupOpen_ = false;
+    WiFi.setAutoReconnect(true);
+    changing_ = byChoice_ = setupOpen_ = false;
+    lostAt_ = 0;
   }
 
-  static String escape(const String& text) {
-    String safe;
-    for (char c : text) {
-      if (c == '&') safe += "&amp;";
-      else if (c == '<') safe += "&lt;";
-      else if (c == '>') safe += "&gt;";
-      else if (c == '"') safe += "&quot;";
-      else safe += c;
+  void runSetup() {
+    dns_.processNextRequest();
+    web_.handleClient();
+    collectScan();
+    uint32_t spent = millis() - stepAt_;
+    if (step_ == Step::Joined) {
+      if (spent > JOINED_MS) closeSetup();  // until then the phone can read how it went
+      return;
     }
-    return safe;
+    // Back to the network it had before.
+    if (byChoice_ && !changing_) return closeSetup();
+    if (step_ == Step::Joining) return checkJoin(spent);
+    if (wantsJoin_) return startJoin();
+    if (step_ == Step::Failed && spent < FAILED_MS) return;
+
+    if (WiFi.softAPgetStationNum() > 0) phoneAt_ = millis();
+    bool phone = millis() - phoneAt_ < PHONE_GONE_MS && WiFi.softAPgetStationNum() + (step_ != Step::Invite) > 0;
+    Step next = phone ? Step::Choose : Step::Invite;
+    if (next != step_) go(next);
+    if (!byChoice_ && !phone && millis() - lastTry_ > RETRY_KNOWN_MS) {
+      joinKnown();
+      if (connected()) closeSetup();
+    }
   }
 
-  static String page(const String& body) {
-    return "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-           "<title>ModTap box</title><style>body{font:18px system-ui,sans-serif;max-width:26rem;margin:2rem auto;padding:0 1.25rem;color:#1f2d3d}"
-           "label{display:block;font-weight:700;margin:1.25rem 0}select,input{display:block;width:100%;box-sizing:border-box;height:3.25rem;margin-top:.5rem;"
-           "padding:0 1rem;font:inherit;border:2px solid #000;border-radius:14px;background:#f4f7f8}button{width:100%;height:3.5rem;border:0;border-radius:14px;"
-           "font:inherit;font-weight:700;color:#fff;background:linear-gradient(90deg,#0b8a78,#1b6a9a)}.bad{color:#b91c1c;font-weight:700}</style>"
-           "<h1>Connect the box</h1>" + body + "</html>";
+  void go(Step next) {
+    stepAt_ = millis();
+    step_ = next;
+  }
+
+  // Only the network that was picked, so another one can never pass for it.
+  void startJoin() {
+    if (scanning_ && millis() - scanAt_ < 6000) return;
+    wantsJoin_ = false;
+    trouble_ = "";
+    strlcpy(target_, picked_.name.c_str(), sizeof(target_));
+    Serial.printf("[wifi] trying %s\n", target_);
+    WiFi.disconnect();
+    for (int i = 0; i < 50 && connected(); i++) delay(10);
+    badPassword_ = missing_ = 0;
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(picked_.name.c_str(), picked_.password.length() ? picked_.password.c_str() : nullptr);
+    go(Step::Joining);
+  }
+
+  void checkJoin(uint32_t spent) {
+    if (connected() && WiFi.SSID() == picked_.name) {
+      save(picked_);
+      joined();
+      return go(Step::Joined);
+    }
+    if (badPassword_ < 2 && missing_ < 3 && spent < JOIN_MS) return;
+    stopTrying();
+    trouble_ = badPassword_ ? "The password isn't right."
+               : missing_   ? "The box can't find it. Is it too far away, or 5 GHz?"
+                            : "It didn't answer. Try again, or move the box closer.";
+    Serial.printf("[wifi] %s: %s\n", target_, trouble_);
+    go(Step::Failed);
+  }
+
+  void startScan() {
+    if (scanning_ || step_ == Step::Joining) return;
+    scanning_ = WiFi.scanNetworks(true, false, false, 150) == WIFI_SCAN_RUNNING;
+    scanAt_ = millis();
+  }
+
+  void collectScan() {
+    if (!scanning_) return;
+    int count = WiFi.scanComplete();
+    if (count == WIFI_SCAN_RUNNING) return;
+    scanning_ = false;
+    if (count < 0) return;
+    found_.clear();
+    for (int i = 0; i < count; i++) {  // strongest first
+      String name = WiFi.SSID(i);
+      bool listed = name.length() == 0 || name == setupName_;
+      for (const Found& other : found_) listed |= other.name == name;
+      if (listed) continue;
+      int power = WiFi.RSSI(i), type = WiFi.encryptionType(i);
+      bool person = type == WIFI_AUTH_WPA2_ENTERPRISE || type == WIFI_AUTH_WPA3_ENTERPRISE || type == WIFI_AUTH_WPA2_WPA3_ENTERPRISE;
+      found_.push_back({name, power > -55 ? 4 : power > -67 ? 3 : power > -78 ? 2 : 1, person ? 2 : type == WIFI_AUTH_OPEN ? 0 : 1});
+    }
+    WiFi.scanDelete();
+  }
+
+  void addPages() {
+    web_.on("/state", HTTP_GET, [this]() {
+      JsonDocument state;
+      state["step"] = wantsJoin_ || step_ == Step::Joining ? "joining" : step_ == Step::Joined ? "joined" : "choose";
+      state["now"] = connected() ? WiFi.SSID() : String();
+      state["to"] = wantsJoin_ ? picked_.name.c_str() : target_;
+      state["why"] = trouble_;
+      state["busy"] = scanning_;
+      JsonArray nets = state["nets"].to<JsonArray>();
+      for (const Found& found : found_) {
+        JsonObject net = nets.add<JsonObject>();
+        net["n"] = found.name;
+        net["b"] = found.bars;
+        net["k"] = found.lock;
+      }
+      answer(state);
+    });
+    web_.on("/scan", HTTP_POST, [this]() {
+      startScan();
+      answer(JsonDocument());
+    });
+    web_.on("/join", HTTP_POST, [this]() {
+      JsonDocument reply;
+      Network picked = {web_.arg("name"), web_.arg("password")};
+      if (picked.name.length() == 0 || picked.name.length() > 32) reply["problem"] = "Fill in the name of the Wi-Fi.";
+      else if (picked.password.length() > 63 || (picked.password.length() > 0 && picked.password.length() < 8)) reply["problem"] = "Wi-Fi passwords have at least 8 characters.";
+      else if (step_ != Step::Joining && step_ != Step::Joined) {
+        picked_ = picked;
+        wantsJoin_ = true;
+      }
+      answer(reply);
+    });
+    // Phones open the page by themselves when every address leads to it.
+    web_.onNotFound([this]() {
+      web_.sendHeader("Cache-Control", "no-store");
+      web_.send_P(200, "text/html", WIFI_PAGE);
+    });
+  }
+
+  void answer(const JsonDocument& reply) {
+    String text;
+    serializeJson(reply, text);
+    web_.sendHeader("Cache-Control", "no-store");
+    web_.send(200, "application/json", text == "null" ? "{}" : text);
   }
 
   std::vector<Network> builtIn_;
-  std::vector<String> found_;
-  String setupPassword_, failed_, picked_;
-  volatile bool setupOpen_ = false, changing_ = false;
-  bool tryNow_ = false;
-  uint32_t lostAt_ = 0, lastTry_ = 0, tryNowAt_ = 0;
+  std::vector<Found> found_;
+  Network picked_;
+  char setupName_[16] = "", setupPassword_[9] = "", target_[33] = "";
+  const char* volatile trouble_ = "";
+  volatile Step step_ = Step::Invite;
+  volatile bool setupOpen_ = false, changing_ = false, byChoice_ = false;
+  volatile uint8_t badPassword_ = 0, missing_ = 0;
+  bool wantsJoin_ = false, scanning_ = false;
+  uint32_t lostAt_ = 0, lastTry_ = 0, stepAt_ = 0, scanAt_ = 0, phoneAt_ = 0;
   DNSServer dns_;
   WebServer web_{80};
 };

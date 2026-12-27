@@ -64,6 +64,7 @@ class Mod {
   }
   // What she does depends on where she's touched. x and y are inside her picture.
   void touch(int x, int y) {
+    bool wasHead = onHead_ && reactUntil_ && reactAge_ < 0.7f;
     onHead_ = false;
     if (clip_ == film::Asleep) {
       // She wakes with a start. The film of her sleeping begins with her getting drowsy again.
@@ -71,14 +72,17 @@ class Mod {
       react(film::Surprised, Bits::None, 1.4f, 3.2f);
     } else if (x < 62 && y > 112) {
       swaySpeed_ += 200;
-      react(film::Surprised, Bits::None, 1.4f, 3.2f);  // her tail
+      react(film::Pout, Bits::None, 1.8f, 1.8f);  // her tail
     } else if (x > 132 && y > 96) react(film::Sparkle, Bits::Stars, 1.8f, 3.0f);  // high five
     else if (y > 120) react(film::Laughing, Bits::Hearts, 1.8f, -3.0f);           // ticklish
     else if (abs(x - 104) < 13 && abs(y - 96) < 11) react(film::Surprised, Bits::None, 1.2f, -2.4f);  // her nose
-    else if (y > 66) react(film::Wink, Bits::Stars, 1.6f, 1.6f);                  // her cheeks
+    else if (y > 66) react(film::Shy, Bits::None, 2.2f, -1.0f);                  // her cheeks
     else {
       onHead_ = true;
-      react(film::Curious, Bits::None, 1.4f, -2.6f);
+      // Quick taps leave each face time to be seen.
+      if (wasHead) return squash(-0.6f);
+      const HeadTap& tap = nextHeadTap();
+      react(tap.clip, tap.bits, tap.seconds, tap.force);
     }
   }
   // While the finger stays. On her head that's a pat.
@@ -173,7 +177,30 @@ class Mod {
     reactBits_ = bits;
     reactUntil_ = clock_ + seconds;
     squash(force);
-    ripple(force < 0 ? 160 : -160);
+    ripple(constrain(-force * 60, -160.0f, 160.0f));
+  }
+
+  struct HeadTap {
+    film::Clip clip;
+    Bits bits;
+    float seconds, force;
+  };
+  // Goes through all of them in a random order, then starts over with another order.
+  const HeadTap& nextHeadTap() {
+    static constexpr int COUNT = 7;
+    static const HeadTap TAPS[COUNT] = {
+        {film::Shy, Bits::Hearts, 2.4f, -0.9f},  {film::Happy, Bits::Hearts, 1.9f, 1.6f},   {film::Wink, Bits::Stars, 1.6f, 0.9f},    {film::Laughing, Bits::None, 1.8f, -1.2f},
+        {film::Curious, Bits::None, 1.8f, 0.9f}, {film::Smug, Bits::Stars, 2.1f, 1.1f}, {film::Sparkle, Bits::Stars, 1.8f, 1.6f},
+    };
+    static uint8_t left[COUNT], count = 0, last = COUNT;
+    if (count == 0) {
+      for (; count < COUNT; count++) left[count] = count;
+    }
+    int at = random(count);
+    if (left[at] == last) at = (at + 1) % count;
+    last = left[at];
+    left[at] = left[--count];
+    return TAPS[last];
   }
 
   static constexpr int POINTS = 64, FINE = 2, MOST_CROSSINGS = 6, MOST_BITS = 14;
