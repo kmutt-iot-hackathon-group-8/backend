@@ -1,0 +1,345 @@
+// TODO(techdebt): Nothing tests the box's program
+#include "card_reader.h"
+#include "screens.h"
+#include "secrets.h"
+#include "server_link.h"
+#include "sounds.h"
+#include "touch_pad.h"
+#include "wifi_link.h"
+#include <Preferences.h>
+#include <SPI.h>
+#include <TFT_eSPI.h>
+
+const int BUZZER = 19, NFC_SDA = 21, NFC_SCL = 22;
+const int TOUCH_MOSI = 32, TOUCH_MISO = 39, TOUCH_CLK = 25, TOUCH_CS_PIN = 33;
+
+const uint32_t READER_CHECK_MS = 5000, READER_RETRY_MS = 2000;
+const uint32_t RESULT_MS = 2800, PROBLEM_MS = 4000, CODE_MS = 120000, ANSWER_LIMIT_MS = 25000;
+const uint32_t SETTINGS_MS = 60000, SETTLE_MS = 350, PAT_MS = 400, WIFI_CHANGE_MS = 180000, DOT_MS = 20000, RECALIBRATE_HOLD_MS = 15000;
+const uint32_t CARD_GONE_MS = 900;
+
+TFT_eSPI tft;
+SPIClass touchBus(VSPI);
+TouchPad pad(TOUCH_CS_PIN);
+CardReader reader(NFC_SDA, NFC_SCL);
+Sounds sounds(BUZZER);
+Screens screens(tft);
+WifiLink wifi;
+ServerLink server(wifi, SERVER_ADDRESSES, sizeof(SERVER_ADDRESSES) / sizeof(*SERVER_ADDRESSES), DEVICE_KEY);
+
+enum class Mode { Waiting, Asking, Result, ClaimCode, SetupCode, Unlock, Menu, Stopping, Choosing, ReaderLost };
+Mode mode = Mode::Waiting;
+uint32_t modeSince = 0, modeLimit = 0, readerCheckedAt = 0, wifiChangeAt = 0, changedAt = 0;
+ServerState state = {};
+Reply reply = {};
+String setupCard;
+bool wantsMenu = false, quiet = false, petting = false;
+int page = 0;
+
+enum class Waiting { Ready, FindingServer, FindingWifi, WifiSetup, Blocked };
+Waiting shown;
+
+void enter(Mode next, uint32_t limit = 0) {
+  // A press meant for the page before, or the second half of a double press, must not land on this one.
+  if (next != mode) {
+    pad.forgetPresses();
+    changedAt = millis();
+  }
+  mode = next;
+  modeSince = millis();
+  modeLimit = limit;
+  server.hurry(next == Mode::SetupCode);
+}
+
+Waiting whatToShow() {
+  if (wifi.setupOpen()) return Waiting::WifiSetup;
+  if (!wifi.connected()) return Waiting::FindingWifi;
+  if (!state.online) return Waiting::FindingServer;
+  return state.blocked ? Waiting::Blocked : Waiting::Ready;
+}
+
+void showWaiting() {
+  shown = whatToShow();
+  if (shown == Waiting::WifiSetup) screens.wifiSetup(wifi.setupName(), wifi.setupPassword(), wifi.connected());
+  else if (shown == Waiting::Ready) screens.ready(state);
+  else if (shown == Waiting::Blocked) screens.blocked();
+  else screens.connecting(shown == Waiting::FindingServer);
+  enter(Mode::Waiting);
+}
+
+void readerLost() {
+  Serial.println("[card] reader stopped answering, trying again");
+  readerCheckedAt = millis();
+  screens.readerLost();
+  enter(Mode::ReaderLost);
+}
+
+void setUpTouch() {
+  bool worked = pad.calibrate([](const Point& at, int number) { screens.dot(at, number); }, DOT_MS);
+  Serial.println(worked ? "[touch] ready" : "[touch] not set up");
+  if (worked) sounds.ok();
+  showWaiting();
+}
+
+// A card that stays on the box counts once, until it's been taken away.
+String newCard() {
+  static String last;
+  static uint32_t lastSeen = 0;
+  String card = reader.scan();
+  if (card.length() == 0) return "";
+  bool isNew = card != last || millis() - lastSeen > CARD_GONE_MS;
+  last = card;
+  lastSeen = millis();
+  return isNew ? card : "";
+}
+
+void waitForAnswer(const char* words) {
+  screens.busy(words);
+  enter(Mode::Asking, ANSWER_LIMIT_MS);
+}
+
+// An empty card is someone who has none with them.
+void askSetup(const String& card, bool menu) {
+  setupCard = card;
+  wantsMenu = menu;
+  server.setup(card);
+  waitForAnswer("One moment...");
+}
+
+void handleCard(const String& card) {
+  Serial.println("[card] read");
+  if (whatToShow() != Waiting::Ready || mode == Mode::Menu || mode == Mode::Stopping || mode == Mode::Choosing) return;
+  server.watchClaim("");
+  if (mode == Mode::Unlock) return askSetup(card, true);
+  if (state.event[0] == 0) return askSetup(card, false);
+  server.scan(card);
+  waitForAnswer("Checking...");
+}
+
+void showEvents() {
+  if (reply.count == 0) {
+    screens.noEvents(reply.url);
+    return enter(Mode::SetupCode, CODE_MS);
+  }
+  page = 0;
+  screens.events(reply, page, wantsMenu);
+  enter(Mode::Choosing, SETTINGS_MS);
+}
+
+void showMenu() {
+  screens.menu(reply, quiet);
+  enter(Mode::Menu, SETTINGS_MS);
+}
+
+void showReply() {
+  if (reply.answer == Answer::Events) {
+    return wantsMenu ? showMenu() : showEvents();
+  }
+  if (reply.answer == Answer::Phone && reply.ask == Ask::Setup) {
+    screens.phoneSetup(reply.url);
+    return enter(Mode::SetupCode, CODE_MS);
+  }
+  if (reply.answer == Answer::NewCard || reply.answer == Answer::Phone) {
+    if (reply.answer == Answer::NewCard) screens.newCard(reply.url);
+    else screens.phoneCheckIn(reply.url);
+    if (reply.answer == Answer::NewCard) sounds.attention();
+    server.watchClaim(reply.token);
+    return enter(Mode::ClaimCode, CODE_MS);
+  }
+  bool good = reply.answer == Answer::CheckedIn || reply.answer == Answer::AlreadyCheckedIn || reply.answer == Answer::Picked;
+  screens.result(reply);
+  if (good) sounds.ok();
+  else sounds.attention();
+  enter(Mode::Result, good ? RESULT_MS : PROBLEM_MS);
+}
+
+void pick(int event) {
+  server.pick(reply.token, event);
+  waitForAnswer("One moment...");
+}
+
+void handleMenuPress(const Point& at) {
+  for (int i = 0; i < Screens::MENU_ROWS; i++) {
+    if (!Screens::menuRow(i).has(at)) continue;
+    screens.press(Screens::menuRow(i));
+    if (i == 0) return showEvents();
+    if (i == 1 && reply.current) {
+      screens.askStop();
+      return enter(Mode::Stopping, SETTINGS_MS);
+    }
+    if (i == 2) {
+      wifi.change(true);
+      wifiChangeAt = millis();
+      screens.busy("One moment...");
+      return enter(Mode::Waiting);
+    }
+    if (i == 3) {
+      quiet = !quiet;
+      sounds.setQuiet(quiet);
+      Preferences store;
+      store.begin("box", false);
+      store.putBool("quiet", quiet);
+      store.end();
+      sounds.ok();
+    }
+    return showMenu();
+  }
+}
+
+void handleChoicePress(const Point& at) {
+  int pages = (reply.count + Screens::ROWS_PER_PAGE - 1) / Screens::ROWS_PER_PAGE;
+  int turned = page;
+  if (Screens::PREVIOUS.has(at) && page > 0) turned--;
+  else if (Screens::NEXT.has(at) && page < pages - 1) turned++;
+  if (turned != page) {
+    page = turned;
+    screens.events(reply, page, wantsMenu);
+    return enter(Mode::Choosing, SETTINGS_MS);
+  }
+  for (int i = 0; i < Screens::ROWS_PER_PAGE; i++) {
+    int index = page * Screens::ROWS_PER_PAGE + i;
+    if (index < reply.count && Screens::eventRow(i).has(at)) {
+      screens.press(Screens::eventRow(i));
+      return pick(reply.events[index].id);
+    }
+  }
+}
+
+void handlePress(const Point& at) {
+  bool corner = Screens::CORNER.has(at);
+  if (mode == Mode::Waiting && (shown == Waiting::FindingWifi || shown == Waiting::FindingServer)) {
+    if (!Screens::MOD.has(at)) return;
+    screens.touchMod(at);
+    petting = true;
+  } else if (mode == Mode::Waiting && shown == Waiting::Ready) {
+    if (corner) {
+      screens.unlock();
+      enter(Mode::Unlock, SETTINGS_MS);
+    } else if (Screens::MOD.has(at)) {
+      screens.touchMod(at);
+      petting = true;
+    } else if (Screens::NO_CARD.has(at)) {
+      if (state.event[0] == 0) return askSetup("", false);
+      server.scan("");
+      waitForAnswer("One moment...");
+    }
+  } else if (mode == Mode::Waiting && shown == Waiting::WifiSetup) {
+    if (corner && wifi.connected()) wifi.change(false);
+  } else if (mode == Mode::Result) {
+    showWaiting();
+  } else if (wantsMenu && reply.answer == Answer::Events && ((mode == Mode::Choosing || mode == Mode::Stopping) ? Screens::BACK.has(at) : mode == Mode::SetupCode && corner)) {
+    showMenu();
+  } else if (corner && mode != Mode::Asking) {
+    server.watchClaim("");
+    showWaiting();
+  } else if (mode == Mode::Menu) {
+    handleMenuPress(at);
+  } else if (mode == Mode::Stopping) {
+    if (Screens::STOP.has(at)) pick(0);
+    else if (Screens::KEEP.has(at)) showMenu();
+  } else if (mode == Mode::Choosing) {
+    handleChoicePress(at);
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  sounds.begin();
+  Preferences store;
+  store.begin("box", false);
+  quiet = store.getBool("quiet", false);
+  store.end();
+  sounds.setQuiet(quiet);
+
+  tft.init();
+  tft.setRotation(3);
+  tft.invertDisplay(true);
+  // Picking curve 2 and then 1 again gives this screen much better contrast. Curve 1 alone looks washed out.
+  tft.writecommand(ILI9341_GAMMASET);
+  tft.writedata(2);
+  delay(120);
+  tft.writecommand(ILI9341_GAMMASET);
+  tft.writedata(1);
+  touchBus.begin(TOUCH_CLK, TOUCH_MISO, TOUCH_MOSI, TOUCH_CS_PIN);
+  vTaskPrioritySet(nullptr, Screens::PROGRAM_PRIORITY);
+  pad.begin(touchBus, Screens::TOUCH_PRIORITY);
+  screens.begin();
+  screens.startTask();
+  showWaiting();
+
+  std::vector<WifiLink::Network> networks;
+  for (const WifiNetwork& network : WIFI_NETWORKS) networks.push_back({network.ssid, network.password});
+  wifi.begin(networks);
+  server.begin();
+
+  if (reader.begin()) Serial.println("[card] reader ready");
+  else readerLost();
+}
+
+void loop() {
+  delay(4);  // the time in which the screen gets drawn
+  bool stateChanged = server.state(state);
+  bool timeUp = modeLimit > 0 && millis() - modeSince > modeLimit;
+
+  if (mode == Mode::ReaderLost) {
+    if (millis() - readerCheckedAt < READER_RETRY_MS) return;
+    readerCheckedAt = millis();
+    if (reader.begin()) {
+      Serial.println("[card] reader ready");
+      showWaiting();
+    }
+    return;
+  }
+
+  if (mode == Mode::Asking) {
+    if (server.reply(reply)) {
+      showReply();
+    } else if (timeUp) {
+      Ask ask = reply.ask;
+      reply = {};
+      reply.ask = ask;
+      reply.answer = Answer::Failed;
+      showReply();
+    }
+    return;
+  }
+
+  Point at;
+  if (pad.pressed(at) && millis() - changedAt > SETTLE_MS) return handlePress(at);
+  if (petting && mode == Mode::Waiting && pad.heldFor(1)) {
+    if (pad.heldFor(PAT_MS)) screens.holdMod();
+  } else petting = false;
+  if (mode == Mode::Waiting && shown == Waiting::Ready && pad.heldFor(RECALIBRATE_HOLD_MS)) return setUpTouch();
+
+  if (mode == Mode::ClaimCode) {
+    char name[64];
+    if (server.claimedBy(reply.token, name, sizeof(name))) {
+      if (reply.ask == Ask::Setup) return askSetup(setupCard, wantsMenu);
+      screens.claimed(name, reply.event, reply.answer == Answer::NewCard);
+      sounds.ok();
+      enter(Mode::Result, RESULT_MS);
+    } else if (timeUp) {
+      server.watchClaim("");
+      showWaiting();
+    }
+  } else if (mode == Mode::SetupCode && stateChanged && state.event[0]) {
+    reply = {};
+    reply.answer = Answer::Picked;
+    strlcpy(reply.event, state.event, sizeof(reply.event));
+    showReply();
+  } else if (mode != Mode::Waiting) {
+    if (timeUp) showWaiting();
+  } else if (whatToShow() != shown || (stateChanged && shown == Waiting::Ready)) {
+    if (shown != Waiting::Ready && whatToShow() == Waiting::Ready) sounds.readyOnce();
+    showWaiting();
+  } else if (shown == Waiting::WifiSetup && wifi.connected() && millis() - wifiChangeAt > WIFI_CHANGE_MS) {
+    wifi.change(false);
+  }
+
+  if (millis() - readerCheckedAt > READER_CHECK_MS) {
+    readerCheckedAt = millis();
+    if (!reader.responds() && !reader.begin()) return readerLost();
+  }
+  String card = newCard();
+  if (card.length()) handleCard(card);
+}
