@@ -8,6 +8,14 @@
 - Risk: the zoom on forms, the keyboard, and the page that opens after joining the box's Wi-Fi can behave differently
 - Fix: go through sign-up, a new card, making an event and the Wi-Fi page on an iPhone
 
+## Deleting an account takes an email
+- Added: 2026-12-27
+- Where: src/routes/accounts.js, `frontend/src/pages/Privacy.tsx`
+- What was skipped: a "Delete my account" button and a way to download your data
+- Why: the privacy page needed to go up first, and requests by email cover it for now
+- Risk: every request is work by hand in the database, and one can be missed
+- Fix: add `DELETE /api/me` with a confirmation, and decide what happens to events the person made
+
 ## Emails aren't checked
 - Added: 2026-12-27
 - Where: src/routes/accounts.js, src/auth.js
