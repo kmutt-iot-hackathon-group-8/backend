@@ -1,6 +1,20 @@
-# ModTap backend
+![Mod, an anime girl in a red ant onesie, holds up a card next to the words "One card for every event"](docs/modtap.png)
 
-ModTap checks people in to events with a card tap. This repo has the API, the program for the check-in box (an ESP32 with a PN532 card reader and a touch screen), and the hosting setup. The website is in the `frontend` repo.
+# ModTap backend and check-in box
+
+ModTap checks people in to events with a card tap. You link a card once, then tap it on the box at the door. It's online at [modtap.oakar.dev](https://modtap.oakar.dev).
+
+This repo has the API, the program for the box (an ESP32 with a PN532 card reader and a touch screen), and the hosting setup. The website is in the [frontend repo](https://github.com/kmutt-iot-hackathon-group-8/frontend). Group 8 started ModTap at the KMUTT IoT Hackathon.
+
+<img src="docs/box-screens.png" alt="Four screens of the box: picking an event, a new card, checking in without a card, and stopping" width="640">
+
+## How a check-in works
+
+1. The organiser taps their card on the box and picks the event.
+2. A guest taps their card. The box sends its number to the API, which finds the person and checks them in.
+3. The box greets them by name, and the organiser's guest list on the website changes right away.
+
+A card nobody has linked gets a QR code. The guest scans it once to sign up, and that links the card and checks them in.
 
 ## Run it
 
