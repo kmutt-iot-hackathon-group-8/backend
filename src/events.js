@@ -53,7 +53,7 @@ export function toRow(event) {
 
 export const withCounts = (viewer) => ({
   _count: { select: { attendees: true } },
-  ...(viewer && { attendees: { where: { uid: viewer.uid }, select: { status: true } } }),
+  ...(viewer && { attendees: { where: { uid: viewer.id }, select: { status: true } } }),
 });
 
 export function toEvent(row, viewer) {
@@ -63,6 +63,7 @@ export function toEvent(row, viewer) {
     title: row.eventtitle || "Untitled event",
     description: row.eventdetail ?? "",
     image: row.eventimg || null,
+    imageRatio: row.imageRatio,
     location: row.eventlocation ?? "",
     contact: row.contact ?? "",
     startDate: dateText(row.eventstartdate),
@@ -80,7 +81,7 @@ export function toEvent(row, viewer) {
     registration:
       ended || today.date > event.registrationCloses ? "closed" : today.date < event.registrationOpens ? "not_open" : "open",
     attendeeCount: row._count?.attendees ?? 0,
-    isOwner: viewer !== undefined && row.eventowner === viewer.uid,
+    isOwner: viewer !== undefined && row.eventowner === viewer.id,
     myStatus: row.attendees?.[0]?.status ?? null,
   };
 }
@@ -106,6 +107,6 @@ export async function findEvent(idText, viewer) {
 
 export async function findOwnEvent(idText, user) {
   const row = await findEvent(idText, user);
-  if (row.eventowner !== user.uid) throw new HttpError(403, "Only the person who made this event can do that.");
+  if (row.eventowner !== user.id) throw new HttpError(403, "Only the person who made this event can do that.");
   return row;
 }

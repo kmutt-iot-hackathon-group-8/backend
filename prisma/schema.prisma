@@ -8,38 +8,46 @@ datasource db {
 }
 
 model User {
-  uid          Int         @id @default(autoincrement())
-  fname        String      @db.VarChar(255)
-  lname        String      @db.VarChar(255)
-  email        String      @unique @db.VarChar(254)
-  cardid       String?     @unique @db.VarChar(32)
-  userpassword String      @db.VarChar(255)
-  attendees    Attendee[]
-  events       Event[]
-  history      History[]
-  sessions     Session[]
-  ownBoxes     Box[]       @relation("owner")
-  setupBoxes   Box[]       @relation("setup")
-  boxSetups    BoxSetup[]
+  id            Int        @id @default(autoincrement()) @map("uid")
+  fname         String     @db.VarChar(255)
+  lname         String     @db.VarChar(255)
+  email         String     @unique @db.VarChar(254)
+  cardid        String?    @unique @db.VarChar(32)
+  /// Empty for people who only log in with Google.
+  userpassword  String?    @db.VarChar(255)
+  emailVerified Boolean    @default(false) @map("emailverified")
+  image         String?
+  createdAt     DateTime   @default(now()) @map("createdat")
+  updatedAt     DateTime   @default(now()) @updatedAt @map("updatedat")
+  attendees     Attendee[]
+  events        Event[]
+  history       History[]
+  sessions      Session[]
+  logins        Account[]
+  ownBoxes      Box[]      @relation("owner")
+  setupBoxes    Box[]      @relation("setup")
+  boxSetups     BoxSetup[]
 
   @@map("users")
 }
 
 model Event {
-  eventid        Int         @id @default(autoincrement())
+  eventid        Int           @id @default(autoincrement())
   eventowner     Int?
   eventdetail    String?
-  eventimg       String?     @db.VarChar(255)
-  eventstartdate DateTime    @db.Date
-  eventenddate   DateTime    @db.Date
-  eventstarttime DateTime    @db.Time(6)
-  eventendtime   DateTime    @db.Time(6)
-  regisstart     DateTime    @db.Date
-  regisend       DateTime    @db.Date
+  eventimg       String?       @db.VarChar(255)
+  /// The width of the picture divided by its height.
+  imageRatio     Float?        @map("image_ratio")
+  eventstartdate DateTime      @db.Date
+  eventenddate   DateTime      @db.Date
+  eventstarttime DateTime      @db.Time(6)
+  eventendtime   DateTime      @db.Time(6)
+  regisstart     DateTime      @db.Date
+  regisend       DateTime      @db.Date
   contact        String?
-  eventtitle     String?     @db.VarChar(255)
+  eventtitle     String?       @db.VarChar(255)
   eventlocation  String?
-  users          User?       @relation(fields: [eventowner], references: [uid], onDelete: Cascade, onUpdate: NoAction)
+  users          User?         @relation(fields: [eventowner], references: [id], onDelete: Cascade, onUpdate: NoAction)
   attendees      Attendee[]
   history        History[]
   claims         CardClaim[]
@@ -55,7 +63,7 @@ model Attendee {
   eventid Int
   uid     Int
   status  AttendeeStatus
-  user    User           @relation(fields: [uid], references: [uid], onDelete: Cascade)
+  user    User           @relation(fields: [uid], references: [id], onDelete: Cascade)
   event   Event          @relation(fields: [eventid], references: [eventid], onDelete: Cascade)
 
   @@id([eventid, uid])
@@ -70,22 +78,63 @@ model History {
   scannedat DateTime @default(now()) @db.Timestamp(6)
   boxid     Int?
   box       Box?     @relation(fields: [boxid], references: [boxid], onDelete: SetNull)
-  user      User     @relation(fields: [uid], references: [uid], onDelete: Cascade)
+  user      User     @relation(fields: [uid], references: [id], onDelete: Cascade)
   event     Event    @relation(fields: [eventid], references: [eventid], onDelete: Cascade)
 
   @@index([eventid])
   @@map("history")
 }
 
-/// A login. Only a hash of the cookie is stored.
+/// Someone's browser that is logged in. Better Auth reads and writes these.
 model Session {
-  tokenhash String   @id @db.VarChar(64)
-  uid       Int
-  expiresat DateTime
-  user      User     @relation(fields: [uid], references: [uid], onDelete: Cascade)
+  id        Int      @id @default(autoincrement())
+  token     String   @unique @db.VarChar(64)
+  userId    Int      @map("uid")
+  expiresAt DateTime @map("expiresat")
+  ipAddress String?  @map("ipaddress")
+  userAgent String?  @map("useragent")
+  createdAt DateTime @default(now()) @map("createdat")
+  updatedAt DateTime @default(now()) @updatedAt @map("updatedat")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([uid])
+  @@index([userId])
   @@map("sessions")
+}
+
+/// The Google account someone logs in with. Better Auth reads and writes these,
+/// and wants every column to exist. Only who it is gets saved, so the ones for tokens stay empty.
+model Account {
+  id                    Int       @id @default(autoincrement())
+  providerId            String    @map("provider") @db.VarChar(20)
+  accountId             String    @map("accountid") @db.VarChar(255)
+  userId                Int       @map("uid")
+  accessToken           String?   @map("accesstoken")
+  refreshToken          String?   @map("refreshtoken")
+  idToken               String?   @map("idtoken")
+  accessTokenExpiresAt  DateTime? @map("accesstokenexpiresat")
+  refreshTokenExpiresAt DateTime? @map("refreshtokenexpiresat")
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now()) @map("createdat")
+  updatedAt             DateTime  @default(now()) @updatedAt @map("updatedat")
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+  @@map("logins")
+}
+
+/// Better Auth wants this table too. Nothing here uses it yet.
+model Verification {
+  id         Int      @id @default(autoincrement())
+  identifier String
+  value      String
+  expiresAt  DateTime @map("expiresat")
+  createdAt  DateTime @default(now()) @map("createdat")
+  updatedAt  DateTime @default(now()) @updatedAt @map("updatedat")
+
+  @@index([identifier])
+  @@map("verifications")
 }
 
 /// The link in the QR code the box shows for a card nobody owns yet.
@@ -115,8 +164,8 @@ model Box {
   setupat   DateTime?
   createdat DateTime    @default(now())
   event     Event?      @relation(fields: [eventid], references: [eventid], onDelete: SetNull)
-  owner     User?       @relation("owner", fields: [ownerid], references: [uid], onDelete: SetNull)
-  organiser User?       @relation("setup", fields: [setupby], references: [uid], onDelete: SetNull)
+  owner     User?       @relation("owner", fields: [ownerid], references: [id], onDelete: SetNull)
+  organiser User?       @relation("setup", fields: [setupby], references: [id], onDelete: SetNull)
   setups    BoxSetup[]
   claims    CardClaim[]
   history   History[]
@@ -133,7 +182,7 @@ model BoxSetup {
   uid       Int?
   expiresat DateTime
   box       Box      @relation(fields: [boxid], references: [boxid], onDelete: Cascade)
-  user      User?    @relation(fields: [uid], references: [uid], onDelete: Cascade)
+  user      User?    @relation(fields: [uid], references: [id], onDelete: Cascade)
 
   @@index([boxid])
   @@map("box_setups")

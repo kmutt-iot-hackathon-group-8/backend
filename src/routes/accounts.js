@@ -1,7 +1,9 @@
 import bcrypt from "bcrypt";
+import { toNodeHandler } from "better-auth/node";
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
+import { auth, hasGoogle } from "../auth.js";
 import { changeOwnBox, giveUpBox, ownBoxes, shareInput } from "../boxes.js";
 import { cardIdInput, setCard, shareClaim, useClaim } from "../cards.js";
 import { db, isDuplicate } from "../db.js";
@@ -24,7 +26,8 @@ const loginInput = z.object({
 });
 const profileInput = z.object({
   firstName: name("first name").optional(),
-  lastName: name("last name").optional(),
+  // Not everyone has one, and Google says so.
+  lastName: z.string().trim().max(100, "That's too long").optional(),
   email: email.optional(),
   newPassword: newPassword.optional(),
   currentPassword: z.string().optional(),
@@ -33,7 +36,7 @@ const profileInput = z.object({
 const SALT_ROUNDS = 10;
 const emailTaken = () => new HttpError(409, "This email already has an account.", { email: "This email already has an account" });
 
-const toUser = (row) => ({ id: row.uid, firstName: row.fname, lastName: row.lname, email: row.email, cardId: row.cardid });
+const toUser = (row) => ({ id: row.id, firstName: row.fname, lastName: row.lname, email: row.email, cardId: row.cardid });
 
 const tooMany = (req, res) => res.status(429).json({ message: "Too many tries. Wait 15 minutes, then try again." });
 
@@ -47,7 +50,16 @@ const loginLimit = rateLimit({
 });
 const signupLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, handler: tooMany });
 
+// Logging in with Google. Better Auth has many more addresses, and none of them are open.
+export const googleLogin = Router();
+googleLogin.post(["/sign-in/social", "/link-social"], signupLimit, toNodeHandler(auth));
+googleLogin.get("/callback/google", toNodeHandler(auth));
+
 export const accounts = Router();
+
+accounts.get("/auth/google", (req, res) => {
+  res.json({ available: hasGoogle });
+});
 
 accounts.post("/auth/signup", signupLimit, async (req, res) => {
   const input = validate(signupInput, req.body);
@@ -62,10 +74,10 @@ accounts.post("/auth/signup", signupLimit, async (req, res) => {
       throw isDuplicate(error) ? emailTaken() : error;
     }
     if (!input.claim) return { user: created };
-    const claim = await useClaim(tx, created.uid, input.claim);
+    const claim = await useClaim(tx, created.id, input.claim);
     return { user: claim.user, claim };
   });
-  await startSession(req, res, user.uid);
+  await startSession(req, res, user.id);
   if (claim) await shareClaim(claim);
   res.status(201).json({ user: toUser(user), claimed: claim?.claimed });
 });
@@ -76,10 +88,11 @@ accounts.post("/auth/login", loginLimit, async (req, res) => {
   const input = validate(loginInput, req.body);
   let user = await db.user.findFirst({ where: { email: { equals: input.email, mode: "insensitive" } } });
   const matches = await bcrypt.compare(input.password, user?.userpassword ?? NOBODY);
-  if (!user || !matches) throw new HttpError(401, "Wrong email or password.");
-  const claim = input.claim && (await db.$transaction((tx) => useClaim(tx, user.uid, input.claim)));
+  // Without a password of its own, an account was compared with the one above, so a match means nothing.
+  if (!user?.userpassword || !matches) throw new HttpError(401, "Wrong email or password.");
+  const claim = input.claim && (await db.$transaction((tx) => useClaim(tx, user.id, input.claim)));
   if (claim) user = claim.user;
-  await startSession(req, res, user.uid);
+  await startSession(req, res, user.id);
   if (claim) await shareClaim(claim);
   res.json({ user: toUser(user), claimed: claim?.claimed });
 });
@@ -95,48 +108,57 @@ accounts.get("/auth/me", (req, res) => {
 
 accounts.use("/me", requireUser);
 
+accounts.get("/me/logins", async (req, res) => {
+  const { userpassword, _count } = await db.user.findUniqueOrThrow({
+    where: { id: req.user.id },
+    select: { userpassword: true, _count: { select: { logins: true } } },
+  });
+  res.json({ hasPassword: userpassword !== null, hasGoogle: _count.logins > 0 });
+});
+
 accounts.patch("/me", async (req, res) => {
   const input = validate(profileInput, req.body);
   const data = { fname: input.firstName, lname: input.lastName, email: input.email };
   if (input.newPassword) {
-    const { userpassword } = await db.user.findUniqueOrThrow({ where: { uid: req.user.uid } });
-    if (!(await bcrypt.compare(input.currentPassword ?? "", userpassword))) {
+    const { userpassword } = await db.user.findUniqueOrThrow({ where: { id: req.user.id } });
+    if (userpassword !== null && !(await bcrypt.compare(input.currentPassword ?? "", userpassword))) {
       throw new HttpError(400, "Your current password isn't right.", { currentPassword: "This isn't your current password" });
     }
     data.userpassword = await bcrypt.hash(input.newPassword, SALT_ROUNDS);
   }
+  if (input.email && input.email !== req.user.email) data.emailVerified = false;
   let user;
   try {
-    user = await db.user.update({ where: { uid: req.user.uid }, data });
+    user = await db.user.update({ where: { id: req.user.id }, data });
   } catch (error) {
     throw isDuplicate(error) ? emailTaken() : error;
   }
-  if (input.newPassword) await endOtherSessions(req, user.uid);
+  if (input.newPassword) await endOtherSessions(req);
   res.json({ user: toUser(user) });
 });
 
 accounts.put("/me/card", async (req, res) => {
   const { cardId } = validate(cardIdInput, req.body);
-  const user = await setCard(db, req.user.uid, cardId);
-  notify(user.uid, "card-linked", { cardId });
+  const user = await setCard(db, req.user.id, cardId);
+  notify(user.id, "card-linked", { cardId });
   res.json({ user: toUser(user) });
 });
 
 accounts.delete("/me/card", async (req, res) => {
-  res.json({ user: toUser(await setCard(db, req.user.uid, null)) });
+  res.json({ user: toUser(await setCard(db, req.user.id, null)) });
 });
 
 accounts.get("/me/boxes", async (req, res) => {
-  res.json({ boxes: await ownBoxes(req.user.uid) });
+  res.json({ boxes: await ownBoxes(req.user.id) });
 });
 
 accounts.patch("/me/boxes/:boxid", async (req, res) => {
-  await changeOwnBox(req.user.uid, idParam(req.params.boxid), validate(shareInput, req.body));
-  res.json({ boxes: await ownBoxes(req.user.uid) });
+  await changeOwnBox(req.user.id, idParam(req.params.boxid), validate(shareInput, req.body));
+  res.json({ boxes: await ownBoxes(req.user.id) });
 });
 
 accounts.delete("/me/boxes/:boxid", async (req, res) => {
-  await giveUpBox(req.user.uid, idParam(req.params.boxid));
+  await giveUpBox(req.user.id, idParam(req.params.boxid));
   res.sendStatus(204);
 });
 
@@ -147,9 +169,9 @@ async function eventsWhere(where, viewer) {
 }
 
 accounts.get("/me/events/created", async (req, res) => {
-  res.json({ events: await eventsWhere({ eventowner: req.user.uid }, req.user) });
+  res.json({ events: await eventsWhere({ eventowner: req.user.id }, req.user) });
 });
 
 accounts.get("/me/events/registered", async (req, res) => {
-  res.json({ events: await eventsWhere({ attendees: { some: { uid: req.user.uid } } }, req.user) });
+  res.json({ events: await eventsWhere({ attendees: { some: { uid: req.user.id } } }, req.user) });
 });

@@ -8,6 +8,10 @@ const schema = z.object({
   PORT: z.coerce.number().default(3000),
   BOX_TIMEOUT_SECONDS: z.coerce.number().default(20),
   EVENT_TIMEZONE: z.string().default("Asia/Bangkok"),
+  // Signs the login cookies.
+  AUTH_SECRET: z.string().min(32),
+  GOOGLE_CLIENT_ID: optional,
+  GOOGLE_CLIENT_SECRET: optional,
   PUBLIC_URL: optional,
   WEB_DIST: optional,
   TRUST_PROXY: z.coerce.number().default(0),

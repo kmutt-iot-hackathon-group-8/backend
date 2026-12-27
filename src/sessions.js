@@ -1,47 +1,28 @@
-import { createHash, randomBytes } from "node:crypto";
+import { fromNodeHeaders } from "better-auth/node";
+import { auth } from "./auth.js";
 import { db } from "./db.js";
 import { HttpError } from "./http.js";
 
-const COOKIE = "sid";
-const LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
-
-const hash = (token) => createHash("sha256").update(token).digest("hex");
-
-function cookieToken(req) {
-  const pair = req.headers.cookie?.split("; ").find((part) => part.startsWith(`${COOKIE}=`));
-  return pair?.slice(COOKIE.length + 1);
+function passOn(res, headers) {
+  for (const cookie of headers.getSetCookie()) res.append("Set-Cookie", cookie);
 }
 
-const cookieOptions = (req) => ({ httpOnly: true, sameSite: "lax", secure: req.secure, path: "/" });
-
 export async function startSession(req, res, uid) {
-  const token = randomBytes(32).toString("base64url");
-  await db.session.deleteMany({ where: { uid, expiresat: { lt: new Date() } } });
-  await db.session.create({
-    data: { tokenhash: hash(token), uid, expiresat: new Date(Date.now() + LIFETIME_MS) },
-  });
-  res.cookie(COOKIE, token, { ...cookieOptions(req), maxAge: LIFETIME_MS });
+  await db.session.deleteMany({ where: { userId: uid, expiresAt: { lt: new Date() } } });
+  const { headers } = await auth.api.startSession({ body: { userId: String(uid) }, headers: fromNodeHeaders(req.headers), returnHeaders: true });
+  passOn(res, headers);
 }
 
 export async function endSession(req, res) {
-  const token = cookieToken(req);
-  if (token) await db.session.deleteMany({ where: { tokenhash: hash(token) } });
-  res.clearCookie(COOKIE, cookieOptions(req));
+  const { headers } = await auth.api.signOut({ headers: fromNodeHeaders(req.headers), returnHeaders: true });
+  passOn(res, headers);
 }
 
-export function endOtherSessions(req, uid) {
-  return db.session.deleteMany({ where: { uid, NOT: { tokenhash: hash(cookieToken(req)) } } });
-}
+export const endOtherSessions = (req) => auth.api.revokeOtherSessions({ headers: fromNodeHeaders(req.headers) });
 
 export async function loadUser(req, res, next) {
-  const token = cookieToken(req);
-  if (token) {
-    const session = await db.session.findUnique({
-      where: { tokenhash: hash(token) },
-      include: { user: { omit: { userpassword: true } } },
-    });
-    if (session && session.expiresat > new Date()) req.user = session.user;
-  }
+  const session = req.headers.cookie && (await auth.api.getSession({ headers: fromNodeHeaders(req.headers) }));
+  if (session) req.user = (await db.user.findUnique({ where: { id: Number(session.user.id) }, omit: { userpassword: true } })) ?? undefined;
   next();
 }
 

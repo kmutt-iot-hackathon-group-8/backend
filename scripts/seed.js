@@ -28,8 +28,8 @@ const event = (details, attendees = []) =>
     data: {
       ...toRow({ contact: "events@example.com", ...details }),
       eventimg: details.image,
-      eventowner: owner.uid,
-      attendees: { create: attendees.map(([user, status]) => ({ uid: user.uid, status })) },
+      eventowner: owner.id,
+      attendees: { create: attendees.map(([user, status]) => ({ uid: user.id, status })) },
     },
   });
 

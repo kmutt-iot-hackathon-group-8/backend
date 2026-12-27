@@ -1,3 +1,4 @@
+import { connect } from "node:net";
 import { after, before, beforeEach } from "node:test";
 import { createApp } from "../src/app.js";
 import { forgetBoxes } from "../src/boxes.js";
@@ -19,7 +20,7 @@ export function useServer() {
     baseUrl = `http://127.0.0.1:${server.address().port}`;
   });
   beforeEach(async () => {
-    await db.$executeRaw`TRUNCATE users, events, attendees, history, sessions, card_claims, boxes, box_setups RESTART IDENTITY CASCADE`;
+    await db.$executeRaw`TRUNCATE users, events, attendees, history, sessions, logins, card_claims, boxes, box_setups RESTART IDENTITY CASCADE`;
     forgetBoxes();
   });
   after(async () => {
@@ -29,13 +30,27 @@ export function useServer() {
   });
 }
 
+// A page that opens the live stream and is gone before the server knows who it is.
+export function leaveAtOnce(person) {
+  const { hostname, port } = new URL(baseUrl);
+  return new Promise((resolve) => {
+    const socket = connect(port, hostname, () => {
+      socket.write(`GET /api/live HTTP/1.1\r\nHost: x\r\nCookie: ${person.cookie()}\r\n\r\n`, () => socket.destroy());
+    });
+    socket.on("close", resolve);
+  });
+}
+
 // A browser: keeps its own cookie between calls.
 export function browser() {
-  let cookie = "";
+  const jar = new Map();
+  const cookies = () => [...jar].map((pair) => pair.join("=")).join("; ");
   async function send(method, path, body, headers = {}) {
+    const cookie = cookies();
     const isBytes = body instanceof Uint8Array;
     const response = await fetch(baseUrl + path, {
       method,
+      redirect: "manual",
       headers: {
         ...(cookie && { cookie }),
         ...(body !== undefined && !isBytes && { "content-type": "application/json" }),
@@ -43,8 +58,11 @@ export function browser() {
       },
       body: body === undefined || isBytes ? body : JSON.stringify(body),
     });
-    const set = response.headers.get("set-cookie");
-    if (set) cookie = set.split(";")[0];
+    for (const set of response.headers.getSetCookie()) {
+      const [name, value] = set.split(";")[0].split(/=(.*)/s);
+      if (/max-age=0|expires=thu, 01 jan 1970/i.test(set)) jar.delete(name);
+      else jar.set(name, value);
+    }
     const text = await response.text();
     let data;
     try {
@@ -55,6 +73,7 @@ export function browser() {
     return { status: response.status, data, headers: response.headers };
   }
   return {
+    cookie: cookies,
     get: (path, headers) => send("GET", path, undefined, headers),
     post: (path, body = {}, headers) => send("POST", path, body, headers),
     put: (path, body, headers) => send("PUT", path, body, headers),
@@ -65,7 +84,7 @@ export function browser() {
       let ready;
       const isReady = new Promise((resolve) => (ready = resolve));
       const message = (async () => {
-        const response = await fetch(`${baseUrl}/api/live`, { headers: { cookie }, signal: abort.signal });
+        const response = await fetch(`${baseUrl}/api/live`, { headers: { cookie: cookies() }, signal: abort.signal });
         let text = "";
         for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
           text += chunk;

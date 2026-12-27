@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { Router } from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { boxEvent, boxSeen, boxState, findBox, pickEvent, registerBox, setupPage, startSetup } from "../boxes.js";
 import { claimProgress, readClaim, scanCard, shareClaim, tapInput, useClaim } from "../cards.js";
@@ -90,7 +90,7 @@ claims.get("/:token", async (req, res) => {
 });
 
 claims.post("/:token", requireUser, async (req, res) => {
-  const claim = await db.$transaction((tx) => useClaim(tx, req.user.uid, req.params.token));
+  const claim = await db.$transaction((tx) => useClaim(tx, req.user.id, req.params.token));
   await shareClaim(claim);
   res.json({ claimed: claim.claimed });
 });

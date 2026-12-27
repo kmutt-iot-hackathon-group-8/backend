@@ -35,7 +35,7 @@ events.get("/", async (req, res) => {
 
 events.post("/", requireUser, async (req, res) => {
   const row = await db.event.create({
-    data: { ...toRow(validate(eventInput, req.body)), eventowner: req.user.uid },
+    data: { ...toRow(validate(eventInput, req.body)), eventowner: req.user.id },
     include: withCounts(req.user),
   });
   shareEventChange();
@@ -68,7 +68,7 @@ events.put("/:id/image", requireUser, express.raw({ type: "image/*", limit: "5mb
   const { eventid } = await findOwnEvent(req.params.id, req.user);
   const row = await db.event.update({
     where: { eventid },
-    data: { eventimg: await savePicture(eventid, req.body) },
+    data: await savePicture(eventid, req.body),
     include: withCounts(req.user),
   });
   shareEventChange();
@@ -80,7 +80,7 @@ events.post("/:id/registration", requireUser, async (req, res) => {
   if (event.isOwner) throw new HttpError(403, "This is your own event, so you don't need to register.");
   if (event.registration === "not_open") throw new HttpError(409, "Registration hasn't opened yet.");
   if (event.registration === "closed") throw new HttpError(409, "Registration has closed.");
-  await addAttendee(event.id, req.user.uid, "You're already registered.");
+  await addAttendee(event.id, req.user.id, "You're already registered.");
   res.status(201).json({ event: toEvent(await findEvent(req.params.id, req.user), req.user) });
 });
 
@@ -114,11 +114,11 @@ events.get("/:id/attendees", requireUser, async (req, res) => {
 events.post("/:id/attendees", requireUser, async (req, res) => {
   const { eventid } = await findOwnEvent(req.params.id, req.user);
   const { email } = validate(memberInput, req.body);
-  const user = await db.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } }, select: { uid: true } });
+  const user = await db.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } }, select: { id: true } });
   if (!user) {
     throw new HttpError(404, "Nobody has an account with this email.", { email: "Nobody has an account with this email" });
   }
-  await addAttendee(eventid, user.uid, "They're already on the list");
+  await addAttendee(eventid, user.id, "They're already on the list");
   res.sendStatus(201);
 });
 

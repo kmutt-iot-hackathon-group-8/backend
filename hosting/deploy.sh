@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Puts ModTap online: database changes, then the API on Cloud Run, then the website on Cloudflare.
-# Needs backend/.env.production with DATABASE_URL and DEVICE_KEY.
+# Needs backend/.env.production with DATABASE_URL and DEVICE_KEY. GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET turn on Google.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 project=adorio region=asia-southeast1 service=modtap site=https://modtap.oakar.dev
@@ -17,15 +17,26 @@ echo "Database"
 echo "API"
 gcloud iam service-accounts describe modtap-run@$project.iam.gserviceaccount.com --project $project >/dev/null 2>&1 ||
   gcloud iam service-accounts create modtap-run --project $project --display-name "ModTap API"
-for name in DATABASE_URL DEVICE_KEY; do
+secrets=""
+for name in DATABASE_URL DEVICE_KEY AUTH_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do
   secret=modtap-$(tr 'A-Z_' 'a-z-' <<<"$name")
+  value=$(node --env-file="$env_file" -p "process.env.$name ?? ''")
+  stored=$(gcloud secrets versions access latest --secret "$secret" --project $project 2>/dev/null || true)
+  if [ -z "$value" ]; then
+    value=$stored
+    # Nobody needs to know this one. A new value logs everyone out.
+    [ "$name" != AUTH_SECRET ] || [ -n "$value" ] || value=$(openssl rand -base64 32)
+  fi
+  if [ -z "$value" ]; then
+    case $name in GOOGLE_*) echo "  no $name, so logging in with Google stays off"; continue ;; esac
+    echo "$name is missing in backend/.env.production"; exit 1
+  fi
   gcloud secrets describe "$secret" --project $project >/dev/null 2>&1 ||
     gcloud secrets create "$secret" --project $project --replication-policy automatic
-  value=$(node --env-file="$env_file" -p "process.env.$name")
-  [ "$(gcloud secrets versions access latest --secret "$secret" --project $project 2>/dev/null)" = "$value" ] ||
-    printf %s "$value" | gcloud secrets versions add "$secret" --project $project --data-file=- >/dev/null
+  [ "$stored" = "$value" ] || printf %s "$value" | gcloud secrets versions add "$secret" --project $project --data-file=- >/dev/null
   gcloud secrets add-iam-policy-binding "$secret" --project $project --role roles/secretmanager.secretAccessor \
     --member serviceAccount:modtap-run@$project.iam.gserviceaccount.com >/dev/null
+  secrets+=${secrets:+,}$name=$secret:latest
 done
 docker build -q -t "$image" backend
 docker push -q "$image"
@@ -33,11 +44,11 @@ gcloud run deploy $service --project $project --region $region --image "$image" 
   --service-account modtap-run@$project.iam.gserviceaccount.com --allow-unauthenticated \
   --cpu 1 --memory 512Mi --min-instances 0 --max-instances 1 --concurrency 200 --timeout 3600 --cpu-boost --port 8080 \
   --set-env-vars PUBLIC_URL=$site \
-  --set-secrets DATABASE_URL=modtap-database-url:latest,DEVICE_KEY=modtap-device-key:latest \
+  --set-secrets "$secrets" \
   --startup-probe httpGet.path=/api/health,httpGet.port=8080,periodSeconds=2,timeoutSeconds=2,failureThreshold=30
 origin=$(gcloud run services describe $service --project $project --region $region --format 'value(status.url)')
 
 echo "Website"
-(cd frontend && pnpm run build >/dev/null)
+(cd frontend && npm run build >/dev/null)
 (cd backend/hosting/worker && npx -y wrangler@4 deploy --var "API_ORIGIN:$origin")
 curl -fsS --retry 5 --retry-all-errors "$site/api/health" && echo " $site is up"

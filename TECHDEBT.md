@@ -1,5 +1,21 @@
 # Tech debt
 
+## Nobody has tried the site on a real iPhone
+- Added: 2026-12-27
+- Where: the website, and the box's Wi-Fi page (firmware/nfc-checkin/wifi_page.h)
+- What was skipped: a run through every page on a real iPhone. The checks used WebKit, the engine inside Safari, on a laptop.
+- Why: no phone can be driven from here
+- Risk: the zoom on forms, the keyboard, and the page that opens after joining the box's Wi-Fi can behave differently
+- Fix: go through sign-up, a new card, making an event and the Wi-Fi page on an iPhone
+
+## Emails aren't checked
+- Added: 2026-12-27
+- Where: src/routes/accounts.js, src/auth.js
+- What was skipped: a mail that proves the address belongs to the person who signs up
+- Why: the project sends no email yet
+- Risk: someone can sign up with an address that isn't theirs. The real owner can't use Google with that address until the account is gone.
+- Fix: send a link by email, and let Google open an account once its address is proven
+
 ## Live updates and limits live in one server's memory
 - Added: 2026-12-27
 - Where: src/live.js, src/cards.js, src/routes/accounts.js
@@ -16,13 +32,13 @@
 - Risk: events past the first 200 don't show in the list
 - Fix: add a cursor to `GET /api/events` and a "Show more" button on the home page
 
-## The box is almost out of program space
+## The box has no room for updates over Wi-Fi
 - Added: 2026-12-27
-- Where: firmware/nfc-checkin/film.h (about half of the program)
-- What was skipped: room for updates over Wi-Fi, which need space for two copies of the program
-- Why: Mod's film is 1.6 MB and the chip has 4 MB
-- Risk: a new feature may not fit, and boxes that are already out can only be updated with a cable
-- Fix: use an ESP32 with 16 MB, or keep the film in its own part of the memory
+- Where: firmware/nfc-checkin/partitions.csv, film.h (more than half of the program)
+- What was skipped: room for two copies of the program, which updates over Wi-Fi need. The program has nearly the whole chip to itself, and 88% of that is used.
+- Why: Mod's film is 2 MB and the chip has 4 MB
+- Risk: boxes that are already out can only be updated with a cable
+- Fix: use an ESP32 with 16 MB
 
 ## Nothing tests the box's program
 - Added: 2026-12-27

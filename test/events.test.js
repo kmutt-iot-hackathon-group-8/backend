@@ -111,6 +111,31 @@ test("an event picture has to be a real image", async () => {
   assert.equal((await owner.put(path, fake, { "content-type": "image/png" })).status, 400);
 });
 
+// 4 by 2 pixels, saved the way a phone held upright does it: lying down, with a note to turn it.
+const JPEG = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAACAAQDAREAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAACP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAVAQEBAAAAAAAAAAAAAAAAAAAHCf/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/ADoDFU3/2Q==", "base64");
+const TURNED = new Uint8Array(Buffer.concat([
+  JPEG.subarray(0, 2),
+  Buffer.from("ffe1002245786966000049492a00080000000100120103000100000006000000" + "00000000", "hex"),
+  JPEG.subarray(2),
+]));
+
+test("an event knows the shape of its picture, the way people see it", async () => {
+  const owner = await signedUp();
+  const event = await createdEvent(owner);
+  assert.equal(event.imageRatio, null);
+  const shape = async (bytes) => (await owner.put(`/api/events/${event.id}/image`, bytes, { "content-type": "image/jpeg" })).data.event.imageRatio;
+  assert.equal(await shape(new Uint8Array(JPEG)), 2);
+  assert.equal(await shape(TURNED), 0.5);
+  assert.equal(await shape(PNG), 1);
+  assert.equal((await browser().get(`/api/events/${event.id}`)).data.event.imageRatio, 1);
+});
+
+test("a picture that stops after its first bytes is refused", async () => {
+  const owner = await signedUp();
+  const event = await createdEvent(owner);
+  assert.equal((await owner.put(`/api/events/${event.id}/image`, PNG.slice(0, 12), { "content-type": "image/png" })).status, 400);
+});
+
 test("pictures are kept in the database, one per event, and go away with it", async () => {
   const owner = await signedUp();
   const event = await createdEvent(owner);

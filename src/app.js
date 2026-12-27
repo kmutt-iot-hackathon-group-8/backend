@@ -6,7 +6,7 @@ import { db } from "./db.js";
 import { errorHandler } from "./http.js";
 import { sendPicture } from "./images.js";
 import { openStream } from "./live.js";
-import { accounts } from "./routes/accounts.js";
+import { accounts, googleLogin } from "./routes/accounts.js";
 import { claims, device, setups } from "./routes/box.js";
 import { events } from "./routes/events.js";
 import { loadUser } from "./sessions.js";
@@ -27,6 +27,8 @@ export function createApp() {
   );
 
   const api = express.Router();
+  // Before the body is read, because Better Auth reads it itself.
+  api.use("/auth", googleLogin);
   api.use(express.json({ limit: "100kb" }));
   api.get("/health", async (req, res) => {
     await db.$queryRaw`SELECT 1`;

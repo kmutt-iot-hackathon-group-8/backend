@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boxAt, browser, createdEvent, day, eventDetails, newBox, signedUp, useServer } from "./helpers.js";
+import { boxAt, browser, createdEvent, day, eventDetails, leaveAtOnce, newBox, signedUp, useServer } from "./helpers.js";
 
 useServer();
 
@@ -115,4 +115,13 @@ test("a page waiting for a new card hears when it's linked", async () => {
   const linked = await hears(mali, "card-linked");
   await mali.post(`/api/claims/${token}`);
   assert.deepEqual(await soon(linked.message), { cardId: CARD });
+});
+
+test("a page that leaves before its live stream opens isn't kept", async () => {
+  const timers = () => process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
+  const person = await signedUp();
+  const before = timers();
+  await Promise.all(Array.from({ length: 20 }, () => leaveAtOnce(person)));
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.ok(timers() <= before + 1, `${timers() - before} timers left`);
 });
