@@ -8,60 +8,149 @@ datasource db {
 }
 
 model User {
-  uid          Int        @id @default(autoincrement())
-  fname        String     @db.VarChar(255)
-  lname        String     @db.VarChar(255)
-  email        String     @unique @db.VarChar(254)
-  cardid       String?    @db.VarChar(20)
-  userpassword String     @db.VarChar(255)
+  uid          Int         @id @default(autoincrement())
+  fname        String      @db.VarChar(255)
+  lname        String      @db.VarChar(255)
+  email        String      @unique @db.VarChar(254)
+  cardid       String?     @unique @db.VarChar(32)
+  userpassword String      @db.VarChar(255)
   attendees    Attendee[]
   events       Event[]
   history      History[]
+  sessions     Session[]
+  ownBoxes     Box[]       @relation("owner")
+  setupBoxes   Box[]       @relation("setup")
+  boxSetups    BoxSetup[]
 
   @@map("users")
 }
 
 model Event {
-  eventid        Int      @id @default(autoincrement())
+  eventid        Int         @id @default(autoincrement())
   eventowner     Int?
   eventdetail    String?
-  eventimg       String?  @db.VarChar(255)
-  eventstartdate DateTime @db.Date
-  eventenddate   DateTime @db.Date
-  eventstarttime DateTime @db.Time(6)
-  eventendtime   DateTime @db.Time(6)
-  regisstart     DateTime @db.Date
-  regisend       DateTime @db.Date
+  eventimg       String?     @db.VarChar(255)
+  eventstartdate DateTime    @db.Date
+  eventenddate   DateTime    @db.Date
+  eventstarttime DateTime    @db.Time(6)
+  eventendtime   DateTime    @db.Time(6)
+  regisstart     DateTime    @db.Date
+  regisend       DateTime    @db.Date
   contact        String?
-  eventtitle     String?  @db.VarChar(255)
+  eventtitle     String?     @db.VarChar(255)
   eventlocation  String?
-  users          User?    @relation(fields: [eventowner], references: [uid], onDelete: Cascade, onUpdate: NoAction)
+  users          User?       @relation(fields: [eventowner], references: [uid], onDelete: Cascade, onUpdate: NoAction)
+  attendees      Attendee[]
+  history        History[]
+  claims         CardClaim[]
+  boxes          Box[]
+  picture        EventPicture?
 
+  @@index([eventowner])
+  @@index([eventenddate])
   @@map("events")
 }
 
 model Attendee {
-  eventid Int 
+  eventid Int
   uid     Int
   status  AttendeeStatus
   user    User           @relation(fields: [uid], references: [uid], onDelete: Cascade)
+  event   Event          @relation(fields: [eventid], references: [eventid], onDelete: Cascade)
 
   @@id([eventid, uid])
+  @@index([uid])
   @@map("attendees")
 }
 
 model History {
-  historyid  Int      @id @default(autoincrement())
-  uid        Int
-  eventid    Int
+  historyid Int      @id @default(autoincrement())
+  uid       Int
+  eventid   Int
   scannedat DateTime @default(now()) @db.Timestamp(6)
-  user       User     @relation(fields: [uid], references: [uid], onDelete: Cascade)
+  boxid     Int?
+  box       Box?     @relation(fields: [boxid], references: [boxid], onDelete: SetNull)
+  user      User     @relation(fields: [uid], references: [uid], onDelete: Cascade)
+  event     Event    @relation(fields: [eventid], references: [eventid], onDelete: Cascade)
 
+  @@index([eventid])
   @@map("history")
+}
+
+/// A login. Only a hash of the cookie is stored.
+model Session {
+  tokenhash String   @id @db.VarChar(64)
+  uid       Int
+  expiresat DateTime
+  user      User     @relation(fields: [uid], references: [uid], onDelete: Cascade)
+
+  @@index([uid])
+  @@map("sessions")
+}
+
+/// The link in the QR code the box shows for a card nobody owns yet.
+model CardClaim {
+  token     String   @id @db.VarChar(32)
+  cardid    String?  @db.VarChar(32)
+  eventid   Int?
+  expiresat DateTime
+  claimedby String?  @db.VarChar(255)
+  boxid     Int?
+  box       Box?     @relation(fields: [boxid], references: [boxid], onDelete: SetNull)
+  event     Event?   @relation(fields: [eventid], references: [eventid], onDelete: Cascade)
+
+  @@map("card_claims")
+}
+
+/// A check-in box. It keeps its own key, and only a hash of it is stored here.
+model Box {
+  boxid     Int         @id @default(autoincrement())
+  keyhash   String      @unique @db.VarChar(64)
+  label     String?     @db.VarChar(40)
+  blocked   Boolean     @default(false)
+  ownerid   Int?
+  shared    Boolean     @default(false)
+  eventid   Int?
+  setupby   Int?
+  setupat   DateTime?
+  createdat DateTime    @default(now())
+  event     Event?      @relation(fields: [eventid], references: [eventid], onDelete: SetNull)
+  owner     User?       @relation("owner", fields: [ownerid], references: [uid], onDelete: SetNull)
+  organiser User?       @relation("setup", fields: [setupby], references: [uid], onDelete: SetNull)
+  setups    BoxSetup[]
+  claims    CardClaim[]
+  history   History[]
+
+  @@index([eventid])
+  @@index([ownerid])
+  @@map("boxes")
+}
+
+/// A short pass to choose the event of one box, given out by a card tap or a code on its screen.
+model BoxSetup {
+  token     String   @id @db.VarChar(32)
+  boxid     Int
+  uid       Int?
+  expiresat DateTime
+  box       Box      @relation(fields: [boxid], references: [boxid], onDelete: Cascade)
+  user      User?    @relation(fields: [uid], references: [uid], onDelete: Cascade)
+
+  @@index([boxid])
+  @@map("box_setups")
 }
 
 enum AttendeeStatus {
   absent
   present
   registered
+}
+
+model EventPicture {
+  id      String @id @db.Uuid
+  eventid Int    @unique
+  type    String @db.VarChar(20)
+  bytes   Bytes
+  event   Event  @relation(fields: [eventid], references: [eventid], onDelete: Cascade)
+
+  @@map("event_pictures")
 }

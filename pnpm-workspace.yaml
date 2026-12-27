@@ -1,0 +1,9 @@
+onlyBuiltDependencies:
+  - "@prisma/client"
+  - "@prisma/engines"
+  - bcrypt
+  - prisma
+# Prisma's command-line tool still asks for versions with known security holes.
+overrides:
+  effect: ^3.22.1
+  deepmerge-ts: ^8.0.0

@@ -1,0 +1,23 @@
+import { z } from "zod";
+
+const optional = z.string().trim().transform((value) => value || undefined).optional();
+
+const schema = z.object({
+  DATABASE_URL: z.string().min(1),
+  DEVICE_KEY: z.string().min(12),
+  PORT: z.coerce.number().default(3000),
+  BOX_TIMEOUT_SECONDS: z.coerce.number().default(20),
+  EVENT_TIMEZONE: z.string().default("Asia/Bangkok"),
+  PUBLIC_URL: optional,
+  WEB_DIST: optional,
+  TRUST_PROXY: z.coerce.number().default(0),
+});
+
+const parsed = schema.safeParse(process.env);
+if (!parsed.success) {
+  console.error("Settings missing or wrong (see .env.example):");
+  for (const issue of parsed.error.issues) console.error(`  ${issue.path.join(".")}: ${issue.message}`);
+  process.exit(1);
+}
+
+export const config = parsed.data;

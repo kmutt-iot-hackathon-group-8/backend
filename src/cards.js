@@ -1,0 +1,120 @@
+import { randomBytes } from "node:crypto";
+import { z } from "zod";
+import { db, isDuplicate } from "./db.js";
+import { HttpError } from "./http.js";
+import { notify } from "./live.js";
+
+const CLAIM_LIFETIME_MS = 10 * 60 * 1000;
+
+const cardId = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[0-9A-F]{2}(:[0-9A-F]{2}){3,9}$/, "That isn't a card number");
+
+// Phones and some cards make up a new four-byte number starting with 08 for every tap (ISO 14443-3).
+const changesEveryTap = (id) => /^08(:[0-9A-F]{2}){3}$/.test(id);
+
+export const cardIdInput = z.object({
+  cardId: cardId.refine((id) => !changesEveryTap(id), "This card changes its number every time, so it can't be linked. Use another card."),
+});
+
+// What a box sends. Without a card it can know again, the person uses the code on the screen.
+export const tapInput = z.object({
+  cardId: cardId.optional().transform((id) => (id && !changesEveryTap(id) ? id : undefined)),
+});
+
+// Safe when the same card is tapped twice at once: only one of the writes counts.
+async function checkIn(tx, uid, eventid, boxid) {
+  let { count } = await tx.attendee.createMany({ data: { uid, eventid, status: "present" }, skipDuplicates: true });
+  if (count === 0) {
+    ({ count } = await tx.attendee.updateMany({
+      where: { uid, eventid, status: { not: "present" } },
+      data: { status: "present" },
+    }));
+  }
+  if (count > 0) await tx.history.create({ data: { uid, eventid, boxid } });
+  return count > 0;
+}
+
+// The attendee list changed: the organiser and the person it's about get to know.
+export async function shareAttendance(eventid, uid) {
+  const event = await db.event.findUnique({ where: { eventid }, select: { eventowner: true } });
+  for (const listener of new Set([event?.eventowner, uid])) {
+    if (listener) notify(listener, "attendance", { eventId: eventid });
+  }
+}
+
+export async function shareCheckIn(eventid, uid) {
+  const [event, user] = await Promise.all([
+    db.event.findUnique({ where: { eventid }, select: { eventowner: true, eventtitle: true } }),
+    db.user.findUnique({ where: { uid }, select: { fname: true, lname: true } }),
+  ]);
+  if (!event || !user) return;
+  const about = { eventId: eventid, eventTitle: event.eventtitle };
+  if (event.eventowner) notify(event.eventowner, "check-in", { ...about, name: `${user.fname} ${user.lname}`.trim() });
+  notify(uid, "checked-in", about);
+  await shareAttendance(eventid, uid);
+}
+
+export async function setCard(tx, uid, cardid) {
+  try {
+    return await tx.user.update({ where: { uid }, data: { cardid }, omit: { userpassword: true } });
+  } catch (error) {
+    if (isDuplicate(error)) throw new HttpError(409, "This card is already linked to another account.");
+    throw error;
+  }
+}
+
+export async function newClaim(cardid, siteUrl, boxid, eventid) {
+  const token = randomBytes(9).toString("base64url");
+  await db.cardClaim.deleteMany({ where: { expiresat: { lt: new Date() } } });
+  await db.cardClaim.create({ data: { token, cardid: cardid ?? null, boxid, eventid, expiresat: new Date(Date.now() + CLAIM_LIFETIME_MS) } });
+  return { result: cardid ? "new_card" : "phone", token, url: `${siteUrl}/register?claim=${token}` };
+}
+
+export async function scanCard(cardid, siteUrl, boxid, event) {
+  if (!event) return { result: "no_event" };
+  const user = cardid && (await db.user.findUnique({ where: { cardid }, select: { uid: true, fname: true } }));
+  if (!user) return { ...(await newClaim(cardid, siteUrl, boxid, event.id)), event };
+  const isNew = await db.$transaction((tx) => checkIn(tx, user.uid, event.id, boxid));
+  if (isNew) await shareCheckIn(event.id, user.uid);
+  return { result: isNew ? "checked_in" : "already_checked_in", name: user.fname, event };
+}
+
+export async function readClaim(token) {
+  const claim = await db.cardClaim.findUnique({ where: { token }, include: { event: true } });
+  if (!claim || claim.claimedby !== null || claim.expiresat < new Date()) {
+    throw new HttpError(410, "This link has run out. Start again on the box to get a new one.");
+  }
+  return { hasCard: claim.cardid !== null, event: claim.event ? { id: claim.event.eventid, title: claim.event.eventtitle } : null };
+}
+
+export async function claimProgress(token) {
+  const claim = await db.cardClaim.findUnique({ where: { token } });
+  if (!claim) throw new HttpError(410, "This link has run out.");
+  return claim.claimedby === null ? { done: false } : { done: true, name: claim.claimedby };
+}
+
+// Runs inside the caller's transaction, so a signup with a bad link leaves nothing behind.
+export async function useClaim(tx, uid, token) {
+  const { count } = await tx.cardClaim.updateMany({
+    where: { token, claimedby: null, expiresat: { gte: new Date() } },
+    data: { claimedby: "" },
+  });
+  if (count === 0) {
+    throw new HttpError(410, "This link has run out. Start again on the box to get a new one.");
+  }
+  const claim = await tx.cardClaim.findUnique({ where: { token }, include: { event: true } });
+  const user = claim.cardid
+    ? await setCard(tx, uid, claim.cardid)
+    : await tx.user.findUniqueOrThrow({ where: { uid }, omit: { userpassword: true } });
+  await tx.cardClaim.update({ where: { token }, data: { claimedby: user.fname } });
+  const isNew = claim.eventid !== null && (await checkIn(tx, uid, claim.eventid, claim.boxid));
+  return { user, cardId: claim.cardid, isNew, claimed: { hasCard: claim.cardid !== null, event: claim.event && { id: claim.event.eventid, title: claim.event.eventtitle } } };
+}
+
+export async function shareClaim({ user, cardId, isNew, claimed }) {
+  if (cardId) notify(user.uid, "card-linked", { cardId });
+  if (isNew) await shareCheckIn(claimed.event.id, user.uid);
+}

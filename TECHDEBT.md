@@ -1,0 +1,65 @@
+# Tech debt
+
+## Live updates and limits live in one server's memory
+- Added: 2026-12-27
+- Where: src/live.js, src/cards.js, src/routes/accounts.js
+- What was skipped: sharing live updates, the box's status and login limits between servers
+- Why: one small server is enough for one box
+- Risk: with two servers, some people miss live updates, the box can show the wrong event and the login limit doubles. `hosting/deploy.sh` holds it at one.
+- Fix: send updates through Postgres LISTEN/NOTIFY and keep the limits in the database
+
+## The event list stops at 200
+- Added: 2026-12-27
+- Where: src/routes/accounts.js
+- What was skipped: loading more events page by page
+- Why: there are only a few events
+- Risk: events past the first 200 don't show in the list
+- Fix: add a cursor to `GET /api/events` and a "Show more" button on the home page
+
+## The box is almost out of program space
+- Added: 2026-12-27
+- Where: firmware/nfc-checkin/film.h (about half of the program)
+- What was skipped: room for updates over Wi-Fi, which need space for two copies of the program
+- Why: Mod's film is 1.6 MB and the chip has 4 MB
+- Risk: a new feature may not fit, and boxes that are already out can only be updated with a cable
+- Fix: use an ESP32 with 16 MB, or keep the film in its own part of the memory
+
+## Nothing tests the box's program
+- Added: 2026-12-27
+- Where: firmware/nfc-checkin
+- What was skipped: a check that starts the program on a real box and waits for Wi-Fi, the server and the card reader
+- Why: it needs a box on a cable
+- Risk: a change can freeze the box and nobody notices until it's at a door. It happened once: drawing took all the time and the Wi-Fi never started.
+- Fix: a script that uploads the program and fails if the log doesn't show `[card] reader ready` and `[server] using` within 30 seconds
+
+## The box only knows Thai and Latin letters
+- Added: 2026-12-27
+- Where: firmware/nfc-checkin/letters.h, `fonts.h`
+- What was skipped: Burmese, Chinese and other scripts
+- Why: the font has no letters for them, and there's little space left
+- Risk: someone with such a name sees "Welcome!" without the name. The check-in still works.
+- Fix: draw the name on the server and send it to the box as a picture
+
+## Every box is built with the same factory key
+- Added: 2026-12-27
+- Where: firmware/nfc-checkin/secrets.h, src/boxes.js
+- What was skipped: a different key for each box from the factory
+- Why: there's one box
+- Risk: someone who reads the key out of a box can register fake boxes. They still can't reach an event until an organiser sets them up.
+- Fix: write a one-time key to each box when it's made
+
+## No password reset
+- Added: 2026-12-27
+- Where: src/routes/accounts.js
+- What was skipped: a "Forgot password" link
+- Why: the project sends no email yet
+- Risk: a forgotten password locks the account for good
+- Fix: send a one-hour, single-use link by email
+
+## Nothing checks a push
+- Added: 2026-12-27
+- Where: both repos
+- What was skipped: running the tests, lint and build on GitHub
+- Why: the rewrite isn't on GitHub yet
+- Risk: a broken change gets merged without anyone noticing
+- Fix: add a GitHub Actions workflow with a Postgres service
