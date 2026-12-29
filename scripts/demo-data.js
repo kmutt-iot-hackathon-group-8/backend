@@ -23,6 +23,8 @@ const EVENTS = [
 ];
 
 const HOST = PEOPLE[0];
+// Starts every demo title, so a visitor can tell these events from real ones.
+const LABEL = "Demo: ";
 
 // The date where the events are, this many days from today, as the database keeps dates.
 function dayFromToday(days) {
@@ -38,7 +40,7 @@ const ours = { email: { in: EMAILS }, userpassword: null, logins: { none: {} } }
 async function addPictures(db) {
   const bare = await db.event.findMany({ where: { users: ours, eventimg: null }, select: { eventid: true, eventtitle: true } });
   for (const { eventid, eventtitle } of bare) {
-    const art = EVENTS.find((event) => event.title === eventtitle)?.art;
+    const art = EVENTS.find((event) => LABEL + event.title === eventtitle)?.art;
     if (!art) continue;
     const picture = { id: randomUUID(), type: "image/webp", bytes: await drawing(art) };
     await db.$transaction([
@@ -46,6 +48,11 @@ async function addPictures(db) {
       db.event.update({ where: { eventid }, data: { eventimg: `/api/images/${picture.id}`, imageRatio: 16 / 9 } }),
     ]);
   }
+}
+
+// Demo events that were added without the label get it.
+async function addLabels(db) {
+  for (const { title } of EVENTS) await db.event.updateMany({ where: { users: ours, eventtitle: title }, data: { eventtitle: LABEL + title } });
 }
 
 // Draws the pictures again, at new addresses so browsers don't keep the old ones.
@@ -57,6 +64,7 @@ export async function redrawDemo(db) {
 
 export async function addDemo(db) {
   const added = await addRows(db);
+  await addLabels(db);
   await addPictures(db);
   return added;
 }
@@ -74,7 +82,7 @@ async function addRows(db) {
     for (const [index, { title, location, from, to, time, going, came, places, about }] of EVENTS.entries()) {
       const { eventid } = await tx.event.create({
         data: {
-          eventowner: ids[0], eventtitle: title, eventlocation: location, eventdetail: `${about}\n\n${NOTE}`, contact: addressOf(HOST), places,
+          eventowner: ids[0], eventtitle: LABEL + title, eventlocation: location, eventdetail: `${about}\n\n${NOTE}`, contact: addressOf(HOST), places,
           eventstartdate: dayFromToday(from), eventenddate: dayFromToday(to), eventstarttime: timeOf(time[0]), eventendtime: timeOf(time[1]),
           regisstart: dayFromToday(from - 21), regisend: dayFromToday(to),
         },

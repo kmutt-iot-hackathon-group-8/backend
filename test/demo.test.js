@@ -100,3 +100,24 @@ test("redrawing replaces demo pictures at new addresses and leaves real ones alo
   for (let i = 1; i < after.length; i++) assert.notEqual(after[i], before[i]);
   assert.equal(await db.eventPicture.count(), pictures);
 });
+
+test("every demo event says it's a demo in its title", async () => {
+  await addDemo(db);
+  const { data } = await browser().get("/api/events");
+  for (const event of data.events) assert.match(event.title, /^Demo: /);
+});
+
+test("demo events added without the label get it, with their pictures kept, and a real event keeps its name", async () => {
+  const owner = await signedUp();
+  const real = await createdEvent(owner, { title: "Sunday sketch walk" });
+  await addDemo(db);
+  const demo = { eventid: { not: real.id } };
+  for (const { eventid, eventtitle } of await db.event.findMany({ where: demo })) await db.event.update({ where: { eventid }, data: { eventtitle: eventtitle.replace("Demo: ", "") } });
+  const pictures = async () => (await db.event.findMany({ where: demo, orderBy: { eventid: "asc" }, select: { eventimg: true } })).map((event) => event.eventimg);
+  const before = await pictures();
+  await addDemo(db);
+  await addDemo(db);
+  for (const { eventtitle } of await db.event.findMany({ where: demo })) assert.match(eventtitle, /^Demo: (?!Demo)/);
+  assert.equal((await db.event.findUnique({ where: { eventid: real.id } })).eventtitle, "Sunday sketch walk");
+  assert.deepEqual(await pictures(), before);
+});
