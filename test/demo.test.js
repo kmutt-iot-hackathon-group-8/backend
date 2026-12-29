@@ -49,3 +49,36 @@ test("a real account that uses a demo address is left alone", async () => {
   await removeDemo(db);
   assert.deepEqual(await counts(), { users: 1, events: 1, attendees: 0 });
 });
+
+test("every demo event has its own small picture, and removing takes the pictures too", async () => {
+  await addDemo(db);
+  const { data } = await browser().get("/api/events");
+  const bytes = new Set();
+  for (const event of data.events) {
+    const picture = await browser().get(event.image);
+    assert.equal(picture.headers.get("content-type"), "image/webp");
+    assert.ok(picture.bytes.length < 60_000, `${event.title} is ${picture.bytes.length} bytes`);
+    assert.equal(event.imageRatio, 1.5);
+    bytes.add(picture.bytes.toString("base64"));
+  }
+  assert.equal(bytes.size, data.events.length);
+  await removeDemo(db);
+  assert.equal(await db.eventPicture.count(), 0);
+});
+
+test("demo events added before they had pictures get them on the next run", async () => {
+  await addDemo(db);
+  await db.eventPicture.deleteMany();
+  await db.event.updateMany({ data: { eventimg: null, imageRatio: null } });
+  const before = await counts();
+  await addDemo(db);
+  assert.equal(await db.eventPicture.count(), before.events);
+  assert.deepEqual(await counts(), before);
+});
+
+test("a picture someone chose for a demo event stays", async () => {
+  await addDemo(db);
+  await db.event.updateMany({ data: { eventimg: "/api/images/chosen" } });
+  await addDemo(db);
+  assert.equal(await db.event.count({ where: { eventimg: "/api/images/chosen" } }), await db.event.count());
+});
