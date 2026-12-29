@@ -6,9 +6,13 @@ class Sounds {
  public:
   explicit Sounds(int pin) : pin_(pin) {}
 
+  // A buzzer that a low pin switches on pulls the pin up, and has to rest high. Any other rests low.
   void begin() {
-    pinMode(pin_, OUTPUT);
-    digitalWrite(pin_, LOW);
+    pinMode(pin_, INPUT_PULLDOWN);
+    delay(2);
+    restLevel_ = digitalRead(pin_);
+    Serial.println(restLevel_ == HIGH ? "[sound] buzzer rests high" : "[sound] buzzer rests low");
+    rest();
   }
   void setQuiet(bool quiet) { quiet_ = quiet; }
   void ok() { beep(2000, 80); }
@@ -26,9 +30,16 @@ class Sounds {
     ledcWrite(pin_, 20);
     delay(ms);
     ledcDetach(pin_);
-    digitalWrite(pin_, LOW);
+    rest();
+  }
+
+  // After a tone the pin isn't a plain output, and digitalWrite does nothing until pinMode makes it one again.
+  void rest() {
+    pinMode(pin_, OUTPUT);
+    digitalWrite(pin_, restLevel_);
   }
 
   int pin_;
+  int restLevel_ = LOW;
   bool ready_ = false, quiet_ = false;
 };
