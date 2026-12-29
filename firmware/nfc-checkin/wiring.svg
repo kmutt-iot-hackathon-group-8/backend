@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1200" width="1000" height="1200" role="img" aria-label="Wiring diagram for the ModTap check-in box: ESP32 pins to the screen, touch panel, card reader and buzzer">
+<rect x="0" y="0" width="1000" height="1200" fill="#ffffff"/>
+<text x="40" y="56" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="bold" text-anchor="start" fill="#1f2328">ModTap box wiring</text>
+<text x="40" y="96" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="normal" text-anchor="start" fill="#424a53">Solid lines: pins set in the firmware. Dashed: not in the code, confirm.</text>
+<rect x="380" y="120" width="240" height="680" rx="18" fill="#e6eaef" stroke="#1f2328" stroke-width="3"/>
+<text x="500.0" y="160" font-family="Arial, Helvetica, sans-serif" font-size="30" font-weight="bold" text-anchor="middle" fill="#1f2328">ESP32</text>
+<text x="394" y="229" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="bold" text-anchor="start" fill="#1f2328">3V3</text>
+<circle cx="380" cy="220" r="7" fill="#1f2328"/>
+<text x="394" y="269" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="bold" text-anchor="start" fill="#1f2328">GND</text>
+<circle cx="380" cy="260" r="7" fill="#1f2328"/>
+<text x="394" y="309" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="bold" text-anchor="start" fill="#1f2328">GPIO 15</text>
+<circle cx="380" cy="300" r="7" fill="#1f2328"/>
+<text x="394" y="389" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="bold" text-anchor="start" fill="#1f2328">GPIO 2</text>
+<circle cx="380" cy="380" r="7" fill="#1f2328"/>
+<text x="394" y="429" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="bold" text-anchor="start" fill="#1f2328">GPIO 13</text>
+<circle cx="380" cy="420" r="7" fill="#1f2328"/>
+<text x="394" y="469" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="bold" text-anchor="start" fill="#1f2328">GPIO 14</text>
+<circle cx="380" cy="460" r="7" fill="#1f2328"/>
+<text x="394" y="549" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="bold" text-anchor="start" fill="#1f2328">GPIO 12</text>
+<circle cx="380" cy="540" r="7" fill="#1f2328"/>
+<text x="394" y="619" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="bold" text-anchor="start" fill="#1f2328">GPIO 25</text>
+<circle cx="380" cy="610" r="7" fill="#1f2328"/>
+<text x="394" y="659" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="bold" text-anchor="start" fill="#1f2328">GPIO 33</text>
+<circle cx="380" cy="650" r="7" fill="#1f2328"/>
+<text x="394" y="699" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="bold" text-anchor="start" fill="#1f2328">GPIO 32</text>
+<circle cx="380" cy="690" r="7" fill="#1f2328"/>
+<text x="394" y="739" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="bold" text-anchor="start" fill="#1f2328">GPIO 39</text>
+<circle cx="380" cy="730" r="7" fill="#1f2328"/>
+<text x="606" y="229" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="bold" text-anchor="end" fill="#1f2328">3V3</text>
+<circle cx="620" cy="220" r="7" fill="#1f2328"/>
+<text x="606" y="269" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="bold" text-anchor="end" fill="#1f2328">GND</text>
+<circle cx="620" cy="260" r="7" fill="#1f2328"/>
+<text x="606" y="309" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="bold" text-anchor="end" fill="#1f2328">GPIO 21</text>
+<circle cx="620" cy="300" r="7" fill="#1f2328"/>
+<text x="606" y="349" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="bold" text-anchor="end" fill="#1f2328">GPIO 22</text>
+<circle cx="620" cy="340" r="7" fill="#1f2328"/>
+<text x="606" y="509" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="bold" text-anchor="end" fill="#1f2328">GPIO 19</text>
+<circle cx="620" cy="500" r="7" fill="#1f2328"/>
+<text x="606" y="549" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="bold" text-anchor="end" fill="#1f2328">GND</text>
+<circle cx="620" cy="540" r="7" fill="#1f2328"/>
+<rect x="20" y="120" width="230" height="680" rx="14" fill="#f6f8fa" stroke="#57606a" stroke-width="3"/>
+<text x="135" y="156" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="bold" text-anchor="middle" fill="#1f2328">Screen + touch</text>
+<text x="34" y="229" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">VCC</text>
+<circle cx="250" cy="220" r="7" fill="#57606a"/>
+<text x="34" y="269" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">GND</text>
+<circle cx="250" cy="260" r="7" fill="#57606a"/>
+<text x="34" y="309" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">CS</text>
+<circle cx="250" cy="300" r="7" fill="#57606a"/>
+<text x="34" y="349" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#6e7781" font-style="italic">RST (confirm)</text>
+<circle cx="250" cy="340" r="7" fill="#57606a"/>
+<text x="34" y="389" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">DC</text>
+<circle cx="250" cy="380" r="7" fill="#57606a"/>
+<text x="34" y="429" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">SDI (MOSI)</text>
+<circle cx="250" cy="420" r="7" fill="#57606a"/>
+<text x="34" y="469" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">SCK</text>
+<circle cx="250" cy="460" r="7" fill="#57606a"/>
+<text x="34" y="509" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#6e7781" font-style="italic">LED (confirm)</text>
+<circle cx="250" cy="500" r="7" fill="#57606a"/>
+<text x="34" y="549" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">SDO (MISO)</text>
+<circle cx="250" cy="540" r="7" fill="#57606a"/>
+<text x="34" y="619" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">T_CLK</text>
+<circle cx="250" cy="610" r="7" fill="#57606a"/>
+<text x="34" y="659" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">T_CS</text>
+<circle cx="250" cy="650" r="7" fill="#57606a"/>
+<text x="34" y="699" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">T_DIN</text>
+<circle cx="250" cy="690" r="7" fill="#57606a"/>
+<text x="34" y="739" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">T_DO</text>
+<circle cx="250" cy="730" r="7" fill="#57606a"/>
+<text x="34" y="779" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#6e7781" font-style="italic">T_IRQ (unused)</text>
+<circle cx="250" cy="770" r="7" fill="#57606a"/>
+<rect x="750" y="120" width="230" height="260" rx="14" fill="#f6f8fa" stroke="#57606a" stroke-width="3"/>
+<text x="865" y="156" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="bold" text-anchor="middle" fill="#1f2328">PN532</text>
+<text x="865" y="186" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="bold" text-anchor="middle" fill="#1f2328">card reader</text>
+<text x="764" y="229" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">VCC</text>
+<circle cx="750" cy="220" r="7" fill="#57606a"/>
+<text x="764" y="269" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">GND</text>
+<circle cx="750" cy="260" r="7" fill="#57606a"/>
+<text x="764" y="309" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">SDA</text>
+<circle cx="750" cy="300" r="7" fill="#57606a"/>
+<text x="764" y="349" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">SCL</text>
+<circle cx="750" cy="340" r="7" fill="#57606a"/>
+<rect x="750" y="420" width="230" height="160" rx="14" fill="#f6f8fa" stroke="#57606a" stroke-width="3"/>
+<text x="865" y="456" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="bold" text-anchor="middle" fill="#1f2328">Buzzer</text>
+<text x="764" y="509" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">SIG</text>
+<circle cx="750" cy="500" r="7" fill="#57606a"/>
+<text x="764" y="549" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">GND</text>
+<circle cx="750" cy="540" r="7" fill="#57606a"/>
+<line x1="380" y1="220" x2="250" y2="220" stroke="#cf222e" stroke-width="6" stroke-linecap="round" stroke-dasharray="16 10"/>
+<text x="315.0" y="208" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="normal" text-anchor="middle" fill="#6e7781" font-style="italic">confirm</text>
+<line x1="380" y1="260" x2="250" y2="260" stroke="#1f2328" stroke-width="6" stroke-linecap="round" stroke-dasharray="16 10"/>
+<text x="315.0" y="248" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="normal" text-anchor="middle" fill="#6e7781" font-style="italic">confirm</text>
+<line x1="380" y1="300" x2="250" y2="300" stroke="#0969da" stroke-width="6" stroke-linecap="round"/>
+<line x1="380" y1="380" x2="250" y2="380" stroke="#0969da" stroke-width="6" stroke-linecap="round"/>
+<line x1="380" y1="420" x2="250" y2="420" stroke="#0969da" stroke-width="6" stroke-linecap="round"/>
+<line x1="380" y1="460" x2="250" y2="460" stroke="#0969da" stroke-width="6" stroke-linecap="round"/>
+<line x1="380" y1="540" x2="250" y2="540" stroke="#0969da" stroke-width="6" stroke-linecap="round"/>
+<line x1="380" y1="610" x2="250" y2="610" stroke="#8250df" stroke-width="6" stroke-linecap="round"/>
+<line x1="380" y1="650" x2="250" y2="650" stroke="#8250df" stroke-width="6" stroke-linecap="round"/>
+<line x1="380" y1="690" x2="250" y2="690" stroke="#8250df" stroke-width="6" stroke-linecap="round"/>
+<line x1="380" y1="730" x2="250" y2="730" stroke="#8250df" stroke-width="6" stroke-linecap="round"/>
+<line x1="620" y1="220" x2="750" y2="220" stroke="#cf222e" stroke-width="6" stroke-linecap="round" stroke-dasharray="16 10"/>
+<text x="685.0" y="208" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="normal" text-anchor="middle" fill="#6e7781" font-style="italic">confirm</text>
+<line x1="620" y1="260" x2="750" y2="260" stroke="#1f2328" stroke-width="6" stroke-linecap="round" stroke-dasharray="16 10"/>
+<text x="685.0" y="248" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="normal" text-anchor="middle" fill="#6e7781" font-style="italic">confirm</text>
+<line x1="620" y1="300" x2="750" y2="300" stroke="#1a7f37" stroke-width="6" stroke-linecap="round"/>
+<line x1="620" y1="340" x2="750" y2="340" stroke="#1a7f37" stroke-width="6" stroke-linecap="round"/>
+<line x1="620" y1="500" x2="750" y2="500" stroke="#bc4c00" stroke-width="6" stroke-linecap="round"/>
+<line x1="620" y1="540" x2="750" y2="540" stroke="#1f2328" stroke-width="6" stroke-linecap="round" stroke-dasharray="16 10"/>
+<text x="685.0" y="528" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="normal" text-anchor="middle" fill="#6e7781" font-style="italic">confirm</text>
+<text x="40" y="840" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="bold" text-anchor="start" fill="#1f2328">Legend</text>
+<line x1="40" y1="879" x2="96" y2="879" stroke="#0969da" stroke-width="6" stroke-linecap="round"/>
+<text x="112" y="888" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">Screen (SPI): GPIO 2, 12, 13, 14, 15</text>
+<line x1="40" y1="925" x2="96" y2="925" stroke="#8250df" stroke-width="6" stroke-linecap="round"/>
+<text x="112" y="934" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">Touch panel (SPI): GPIO 25, 32, 33, 39</text>
+<line x1="40" y1="971" x2="96" y2="971" stroke="#1a7f37" stroke-width="6" stroke-linecap="round"/>
+<text x="112" y="980" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">Card reader (I2C): GPIO 21, 22</text>
+<line x1="40" y1="1017" x2="96" y2="1017" stroke="#bc4c00" stroke-width="6" stroke-linecap="round"/>
+<text x="112" y="1026" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">Buzzer: GPIO 19</text>
+<line x1="40" y1="1063" x2="96" y2="1063" stroke="#cf222e" stroke-width="6" stroke-linecap="round" stroke-dasharray="16 10"/>
+<text x="112" y="1072" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">3V3 power: confirm</text>
+<line x1="40" y1="1109" x2="96" y2="1109" stroke="#1f2328" stroke-width="6" stroke-linecap="round" stroke-dasharray="16 10"/>
+<text x="112" y="1118" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#1f2328">Ground: confirm</text>
+<text x="40" y="1164" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="normal" text-anchor="start" fill="#6e7781" font-style="italic">Grey label: not set in the code</text>
+</svg>

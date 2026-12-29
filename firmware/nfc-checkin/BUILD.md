@@ -4,6 +4,16 @@ This is the program for the ModTap check-in box. It runs on an ESP32 with a PN53
 
 This guide lists the parts, the pins, how to flash the board and how to make `secrets.h`. The code gives the pins. Anything the code can't tell (exact part models, power, a few wires) is in the last section, "Confirm before you wire it". Don't wire those parts from this guide alone.
 
+## Wiring
+
+![Wiring diagram: the ESP32 pins wired to the screen with touch panel, the PN532 card reader and the buzzer](wiring.svg)
+
+Solid lines are pins the code sets. Dashed lines are power and ground, which the code doesn't set, so they're marked "confirm". A [PNG copy](wiring.png) is here too, if the SVG doesn't show.
+
+This is a photo of a build on a breadboard. Its wires aren't labelled, and nobody has traced them to pins yet, so use the diagram and the pin table for the wiring.
+
+![Photo of a build: the ESP32 on a breadboard, wired to the card reader and the screen](wiring-photo.jpg)
+
 Every pin below comes from a file in this folder, and the file and line are in brackets.
 
 ## Parts
@@ -112,5 +122,6 @@ The code doesn't answer these, so they're still open. Check each one before you 
 - **Screen backlight:** which pin or power line lights it, if it isn't always on.
 - **PN532 mode:** which switch or jumper puts the module into I2C mode, and whether SDA and SCL need pull-up resistors.
 - **Buzzer wiring:** whether the buzzer goes straight from GPIO 19 to GND, or through a transistor with its own supply. `sounds.h:11-16` reads at boot whether the pin rests high or low, so either works in the code.
+- **Photo:** the wires in the build photo haven't been traced to pins. Check them against the diagram before the photo is used as a reference.
 - **Library and core versions:** the code doesn't pin them. Write down the versions that work.
 - **Build check:** this guide wasn't compiled or flashed while it was written, so the flash steps are unverified. Check that `arduino-cli` picks up the flags in `build_opt.h`.
