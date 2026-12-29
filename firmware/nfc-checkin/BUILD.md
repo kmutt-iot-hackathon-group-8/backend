@@ -2,13 +2,15 @@
 
 This is the program for the ModTap check-in box. It runs on an ESP32 with a PN532 card reader, a small colour screen and a touch panel, and a passive buzzer for sounds.
 
-This guide lists the parts, the pins, how to flash the board and how to make `secrets.h`. The code gives the pins. Anything the code can't tell (exact part models, power, a few wires) is in the last section, "Confirm before you wire it". Don't wire those parts from this guide alone.
+This guide lists the parts, the pins, how to flash the board and how to make `secrets.h`. The code gives the pins. Anything still open (exact part models, voltages, a few wires) is in the last section, "Confirm before you wire it". Don't wire those parts from this guide alone.
 
 ## Wiring
 
-![Wiring diagram: the ESP32 pins wired to the screen with touch panel, the PN532 card reader and the buzzer](wiring.svg)
+![Wiring diagram: an ESP32 DevKit V1 wired to the screen, the PN532 card reader and the buzzer, with shared V+ and GND lines](wiring.svg)
 
-Solid lines are pins the code sets. Dashed lines are power and ground, which the code doesn't set, so they're marked "confirm". A [PNG copy](wiring.png) is here too, if the SVG doesn't show.
+The signal wires go to the pins the code sets, listed under "Pins". Power is shared: the ESP32's VIN pin feeds the V+ line, which supplies the screen and the card reader, and every part connects to the GND line. A [PNG copy](wiring.png) is here too, if the SVG doesn't show.
+
+The diagram shows a 30-pin ESP32 DevKit V1 with the USB socket at the top. Other ESP32 boards place the pins differently, so go by the pin names.
 
 This is a photo of a build on a breadboard, with the screen module fixed to the case above it. Its wires aren't labelled, and nobody has traced them to pins yet, so use the diagram and the pin table for the wiring.
 
@@ -113,15 +115,16 @@ Don't commit `secrets.h`, and don't post its contents anywhere.
 
 ## Confirm before you wire it
 
-The code doesn't answer these, so they're still open. Check each one before you wire the box, and fill in the answers here once they're known.
+These are still open. Check each one before you wire the box, and fill in the answers here once they're known.
 
-- **Parts:** the exact ESP32 board, the PN532 module, the screen (size and driver board), and the buzzer (passive or active, and its voltage).
-- **Power:** which pins take 3.3 V or 5 V and which take GND, for the screen, the touch panel, the PN532 and the buzzer. The code only sets the signal pins.
+- **Parts:** the exact ESP32 board (the diagram assumes a DevKit V1), the PN532 module, the screen (size and driver board), and the buzzer (passive or active, and its voltage).
+- **Power:** VIN is about 5 V on USB power. Check that your screen and PN532 modules accept that on VCC before you connect them.
 - **Logic level:** whether the screen, the touch chip and the PN532 accept 3.3 V signals from the ESP32 without a level shifter.
 - **Screen RST:** the code sets `TFT_RST` to `-1`, so it doesn't drive the reset line. Find out whether the module's RST goes to the ESP32's reset, to 3.3 V, or is left open.
-- **Screen backlight:** which pin or power line lights it, if it isn't always on.
+- **Screen backlight:** the diagram leaves the LED pin unwired. On many of these screens it needs power, or the screen stays dark.
+- **Touch IRQ:** the code doesn't use T_IRQ, so the diagram leaves it unwired.
 - **PN532 mode:** which switch or jumper puts the module into I2C mode, and whether SDA and SCL need pull-up resistors.
-- **Buzzer wiring:** whether the buzzer goes straight from GPIO 19 to GND, or through a transistor with its own supply. `sounds.h:11-16` reads at boot whether the pin rests high or low, so either works in the code.
+- **Buzzer wiring:** the diagram shows a two-pin buzzer straight from GPIO 19 to GND. Yours may go through a transistor with its own supply. `sounds.h:11-16` reads at boot whether the pin rests high or low, so either works in the code.
 - **Photo:** the wires in the build photo haven't been traced to pins. Check them against the diagram before the photo is used as a reference.
 - **Library and core versions:** the code doesn't pin them. Write down the versions that work.
 - **Build check:** this guide wasn't compiled or flashed while it was written, so the flash steps are unverified. Check that `arduino-cli` picks up the flags in `build_opt.h`.
