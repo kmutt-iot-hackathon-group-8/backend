@@ -20,7 +20,7 @@ Every pin below comes from a file in this folder, and the file and line are in b
 
 - **ESP32 development board** with 4 MB of flash and a USB port. The partition table fills exactly 4 MB [`partitions.csv`], and the board is set up as a generic `esp32:esp32:esp32` in [`sketch.yaml`]. The exact board is in the confirm list.
 - **PN532 NFC card reader**, used over I2C. The code uses the `PN532_I2C` library [`card_reader.h:3-4`].
-- **ILI9341 colour screen with a touch panel.** The screen driver is set in [`build_opt.h:1`]. The touch chip is an XPT2046 [`touch_pad.h:10`]. It's a module of its own, not part of the ESP32 board. In the build in the photo it's hot glued inside the case, like the other parts, and wired with jumper wires.
+- **ILI9341 colour screen with a touch panel.** The screen driver is set in [`build_opt.h:1`]. The touch chip is an XPT2046 [`touch_pad.h:11`]. It's a module of its own, not part of the ESP32 board. In the build in the photo it's hot glued inside the case, like the other parts, and wired with jumper wires.
 - **Passive buzzer.** The code makes tones with `ledcAttach` [`sounds.h:29`].
 - **Libraries:** TFT_eSPI, the PN532 library (it provides `PN532.h` and `PN532_I2C.h`), ArduinoJson, and the ESP32 core's own `WiFi`, `WebServer`, `DNSServer`, `HTTPClient` and `Preferences`.
 
