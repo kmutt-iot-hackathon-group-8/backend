@@ -16,7 +16,7 @@ const int TOUCH_MOSI = 32, TOUCH_MISO = 39, TOUCH_CLK = 25, TOUCH_CS_PIN = 33;
 const uint32_t READER_CHECK_MS = 5000, READER_RETRY_MS = 2000;
 const uint32_t RESULT_MS = 2800, PROBLEM_MS = 4000, CODE_MS = 120000, ANSWER_LIMIT_MS = 25000;
 const uint32_t SETTINGS_MS = 60000, SETTLE_MS = 350, PAT_MS = 400, WIFI_CHANGE_MS = 120000, DOT_MS = 20000, RECALIBRATE_HOLD_MS = 15000;
-const uint32_t CARD_GONE_MS = 900;
+const uint32_t CARD_GONE_MS = 900, WRITE_WAIT_MS = 4000;
 // The waiting page only comes when an answer takes long, and then it stays long enough to read.
 const uint32_t BUSY_AFTER_MS = 500, BUSY_LEAST_MS = 700;
 // A shorter loss of the connection than this isn't worth another page.
@@ -31,16 +31,17 @@ Screens screens(tft);
 WifiLink wifi;
 ServerLink server(wifi, SERVER_ADDRESSES, sizeof(SERVER_ADDRESSES) / sizeof(*SERVER_ADDRESSES), DEVICE_KEY);
 
-enum class Mode { Waiting, Asking, Result, ClaimCode, SetupCode, Unlock, Menu, Stopping, Choosing, ReaderLost };
+enum class Mode { Waiting, Asking, Result, ClaimCode, SetupCode, Unlock, Menu, Stopping, Choosing, ReaderLost, Linking, Writing, Linked };
 Mode mode = Mode::Waiting;
 uint32_t modeSince = 0, modeLimit = 0, readerCheckedAt = 0, wifiChangeAt = 0, changedAt = 0;
 ServerState state = {};
 Reply reply = {};
-String setupCard, askedCard;
+String setupCard, askedCard, linkCard, lastCard;
+uint32_t cardSeenAt = 0;
 const char* busyWords = nullptr;
 uint32_t busyAt = 0, lastOnline = 0;
 bool askingAgain = false;
-bool wantsMenu = false, quiet = false, petting = false;
+bool wantsMenu = false, quiet = false, petting = false, askedForLink = false;
 int page = 0;
 
 enum class Waiting { Ready, FindingServer, FindingWifi, WifiSetup, Blocked };
@@ -108,13 +109,11 @@ void setUpTouch() {
 
 // A card that stays on the box counts once, until it's been taken away.
 String newCard() {
-  static String last;
-  static uint32_t lastSeen = 0;
   String card = reader.scan();
   if (card.length() == 0) return "";
-  bool isNew = card != last || millis() - lastSeen > CARD_GONE_MS;
-  last = card;
-  lastSeen = millis();
+  bool isNew = card != lastCard || millis() - cardSeenAt > CARD_GONE_MS;
+  lastCard = card;
+  cardSeenAt = millis();
   return isNew ? card : "";
 }
 
@@ -160,6 +159,53 @@ void checkAnswerAgain() {
   showReply();
 }
 
+// Cards the organiser hands out get a link, one after another. Only this page writes on a card.
+void showLinking() {
+  screens.cardLink();
+  enter(Mode::Linking, SETTINGS_MS);
+}
+
+// A card that's still lying on the box doesn't count as the next one.
+void linked(bool good, bool cardIsThere = true) {
+  if (good) sounds.ok();
+  else sounds.attention();
+  if (cardIsThere) cardSeenAt = millis();
+  enter(Mode::Linked, good ? RESULT_MS : PROBLEM_MS);
+}
+
+void linkThisCard(const String& card) {
+  linkCard = card;
+  if (!reader.takesLinks()) {
+    screens.cardCantLink();
+    return linked(false);
+  }
+  askedForLink = true;
+  server.cardLink(card);
+  waitForAnswer("One moment...");
+}
+
+void showCardLink() {
+  askedForLink = false;
+  if (reply.answer == Answer::Link && reply.url[0]) {
+    screens.cardWriting();
+    return enter(Mode::Writing, WRITE_WAIT_MS);
+  }
+  if (reply.answer == Answer::Linked) screens.cardInUse();
+  else screens.result(reply);
+  linked(false);
+}
+
+void writeLink() {
+  CardReader::Link result = reader.writeLink(reply.url);
+  bool good = result == CardReader::Link::Written || result == CardReader::Link::Already;
+  Serial.println(good ? "[link] card is ready" : result == CardReader::Link::Slipped ? "[link] card slipped" : "[link] card left as it is");
+  if (good) screens.cardReady();
+  else if (result == CardReader::Link::NotEmpty) screens.cardNotEmpty();
+  else if (result == CardReader::Link::CantHold) screens.cardCantLink();
+  else screens.cardMoved();
+  linked(good);
+}
+
 void handleCard(const String& card) {
   Serial.println("[card] read");
   if (cardIsOnScreen(card)) {
@@ -167,6 +213,7 @@ void handleCard(const String& card) {
     if (mode != Mode::Result) sounds.ok();
     return askAgain(card);
   }
+  if (mode == Mode::Linking || mode == Mode::Linked) return linkThisCard(card);
   if (whatToShow() != Waiting::Ready || mode == Mode::Menu || mode == Mode::Stopping || mode == Mode::Choosing) return screens.nod();
   server.watchClaim("");
   if (mode == Mode::Unlock) return askSetup(card, true);
@@ -192,6 +239,7 @@ void showMenu() {
 }
 
 void showReply() {
+  if (askedForLink) return showCardLink();
   if (reply.answer == Answer::Events) {
     return wantsMenu ? showMenu() : showEvents();
   }
@@ -241,6 +289,7 @@ void handleMenuPress(const Point& at) {
       store.end();
       sounds.ok();
     }
+    if (i == 4) return showLinking();
     return showMenu();
   }
 }
@@ -290,6 +339,8 @@ void handlePress(const Point& at) {
     }
   } else if (mode == Mode::Result) {
     showWaiting();
+  } else if (mode == Mode::Linked) {
+    showLinking();
   } else if (wantsMenu && reply.answer == Answer::Events && ((mode == Mode::Choosing || mode == Mode::Stopping) ? Screens::BACK.has(at) : mode == Mode::SetupCode && corner)) {
     showMenu();
   } else if (corner && mode != Mode::Asking) {
@@ -393,6 +444,15 @@ void loop() {
 
   checkAnswerAgain();
 
+  if (mode == Mode::Writing) {
+    if (reader.scan() == linkCard) return writeLink();
+    if (timeUp) {
+      screens.cardMoved();
+      linked(false, false);
+    }
+    return;
+  }
+
   if (mode == Mode::ClaimCode) {
     char name[64];
     if (server.claimedBy(reply.token, name, sizeof(name))) {
@@ -409,6 +469,8 @@ void loop() {
     reply.answer = Answer::Picked;
     strlcpy(reply.event, state.event, sizeof(reply.event));
     showReply();
+  } else if (mode == Mode::Linked) {
+    if (timeUp) showLinking();
   } else if (mode != Mode::Waiting) {
     if (timeUp) showWaiting();
   } else if (whatToShow() != shown || (eventChanged && shown == Waiting::Ready) || (shown == Waiting::WifiSetup && wifi.step() != shownStep)) {

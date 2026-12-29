@@ -4,8 +4,8 @@
 #include <NetworkClientSecure.h>
 #include "wifi_link.h"
 
-enum class Ask : uint8_t { Scan, Setup, Pick };
-enum class Answer : uint8_t { CheckedIn, AlreadyCheckedIn, NewCard, Phone, NoEvent, Events, NotYours, InUse, Picked, Failed };
+enum class Ask : uint8_t { Scan, Setup, Pick, CardLink };
+enum class Answer : uint8_t { CheckedIn, AlreadyCheckedIn, NewCard, Phone, NoEvent, Events, NotYours, InUse, Picked, Link, Linked, Failed };
 
 struct EventRow {
   int id;
@@ -54,6 +54,8 @@ class ServerLink {
   // An empty card means the person has none with them, and gets a code for their phone.
   void scan(const String& card) { ask(Ask::Scan, card.c_str()); }
   void setup(const String& card) { ask(Ask::Setup, card.c_str()); }
+  // Asks for the link to write on a card that's handed out.
+  void cardLink(const String& card) { ask(Ask::CardLink, card.c_str()); }
   // Event 0 frees the box.
   void pick(const char* token, int event) { ask(Ask::Pick, token, event); }
   // Only the answer to the newest question counts.
@@ -276,7 +278,7 @@ class ServerLink {
 
   void send(const Question& question) {
     JsonDocument body, answer;
-    String path = question.ask == Ask::Scan ? "/scans" : "/setups";
+    String path = question.ask == Ask::Scan ? "/scans" : question.ask == Ask::CardLink ? "/card-links" : "/setups";
     if (question.ask == Ask::Pick) {
       path += String("/") + question.text;
       if (question.event) body["eventId"] = question.event;
@@ -289,7 +291,7 @@ class ServerLink {
     if (text == "null") text = "{}";
     uint32_t start = millis();
     int status = call(path.c_str(), text.c_str(), answer);
-    Serial.printf("[server] %s answered %d in %lu ms\n", question.ask == Ask::Scan ? "scan" : question.ask == Ask::Setup ? "setup" : "pick", status, millis() - start);
+    Serial.printf("[server] %s answered %d in %lu ms\n", question.ask == Ask::Scan ? "scan" : question.ask == Ask::Setup ? "setup" : question.ask == Ask::Pick ? "pick" : "card link", status, millis() - start);
 
     reply_ = {};
     reply_.ask = question.ask;
@@ -325,6 +327,8 @@ class ServerLink {
     if (result == "events") return Answer::Events;
     if (result == "not_yours") return Answer::NotYours;
     if (result == "in_use") return Answer::InUse;
+    if (result == "link") return Answer::Link;
+    if (result == "linked") return Answer::Linked;
     return Answer::Failed;
   }
 

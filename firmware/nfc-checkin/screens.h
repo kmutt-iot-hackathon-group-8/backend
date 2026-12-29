@@ -82,9 +82,10 @@ class Screens {
   // The case covers the edge of the panel, so a finger only gets to about 16..295 across and 27..211 down.
   static constexpr Area CORNER = {244, 0, 76, 58}, BACK = {0, 0, 60, 58}, NO_CARD = {60, 186, 200, 54}, MOD = {70, 20, 180, 130};
   static constexpr Area PREVIOUS = {0, 182, 130, 58}, NEXT = {190, 182, 130, 58}, KEEP = {14, 156, 142, 46}, STOP = {164, 156, 142, 46};
-  static constexpr int ROWS_PER_PAGE = 3, MENU_ROWS = 4;
+  static constexpr int ROWS_PER_PAGE = 3, MENU_ROWS = 5;
   static constexpr Area eventRow(int i) { return {8, 58 + i * 41, 304, 39}; }
-  static constexpr Area menuRow(int i) { return {8, 60 + i * 38, 304, 35}; }
+  // The last two share a row.
+  static constexpr Area menuRow(int i) { return i < 3 ? Area{8, 60 + i * 38, 304, 35} : i == 3 ? Area{8, 174, 160, 35} : Area{172, 174, 140, 35}; }
 
   void ready(const ServerState& state) {
     Hold hold(lock_);
@@ -156,9 +157,9 @@ class Screens {
   void menu(const Reply& reply, bool quiet, const String& wifi) {
     Hold hold(lock_);
     list(PEACH, "Settings", menuRow(0).y);
-    const char* labels[MENU_ROWS] = {reply.current ? "Change event" : "Choose an event", "Stop using this box", "Change Wi-Fi", quiet ? "Sound is off" : "Sound is on"};
-    const Icon icons[MENU_ROWS] = {Icon::Calendar, Icon::Stop, Icon::Wifi, quiet ? Icon::Quiet : Icon::Sound};
-    const uint16_t colors[MENU_ROWS] = {LEAF, BERRY, SKY, HONEY};
+    const char* labels[MENU_ROWS] = {reply.current ? "Change event" : "Choose an event", "Stop using this box", "Change Wi-Fi", quiet ? "Sound is off" : "Sound is on", "Card links"};
+    const Icon icons[MENU_ROWS] = {Icon::Calendar, Icon::Stop, Icon::Wifi, quiet ? Icon::Quiet : Icon::Sound, Icon::Card};
+    const uint16_t colors[MENU_ROWS] = {LEAF, BERRY, SKY, HONEY, TEAL};
     for (int i = 0; i < MENU_ROWS; i++) {
       bool off = i == 1 && !reply.current;
       Area row = menuRow(i);
@@ -168,6 +169,21 @@ class Screens {
       if (i == 2) text(fit(wifi, 120, FONT_SMALL), row.x + row.w - 12, row.y + 18, FONT_SMALL, SOFT, WHITE, MR_DATUM);
     }
   }
+
+  void cardLink() {
+    Hold hold(lock_);
+    mod_.become(Shape::Clover, 66, 0.5f);
+    mod_.feel(film::Waiting);
+    Words next = {"Hold a card here", "An empty card gets a link that opens ModTap on a phone"};
+    next.corner = Corner::Close;
+    play(MINT, next);
+  }
+  void cardWriting() { busy("Keep the card still"); }
+  void cardReady() { good(GREEN, film::Happy, "Card is ready", "A phone that reads it opens ModTap"); }
+  void cardNotEmpty() { sorry(BUTTER, "This card isn't empty", "ModTap only writes on empty cards"); }
+  void cardCantLink() { sorry(BUTTER, "Can't write this card", "A link needs an empty NTAG card or sticker"); }
+  void cardInUse() { sorry(BUTTER, "This card is in use", "It's already someone's card"); }
+  void cardMoved() { sorry(BUTTER, "Card moved away", "Hold it on the box until it's done"); }
 
   void askStop() {
     Hold hold(lock_);
@@ -257,7 +273,7 @@ class Screens {
 
  private:
   enum class Corner : uint8_t { None, Gear, Close };
-  enum class Icon : uint8_t { Calendar, Stop, Wifi, Sound, Quiet };
+  enum class Icon : uint8_t { Calendar, Stop, Wifi, Sound, Quiet, Card };
   enum class View : uint8_t { Still, Scene, Corner };
   struct Theme {
     uint16_t scene, shape, counter;
@@ -491,6 +507,10 @@ class Screens {
       tft_.fillSmoothCircle(x, y + 5, 2, WHITE, color);
       tft_.drawSmoothArc(x, y + 5, 8, 6, 135, 225, WHITE, color);
       tft_.drawSmoothArc(x, y + 5, 13, 11, 135, 225, WHITE, color);
+    } else if (kind == Icon::Card) {
+      tft_.fillRoundRect(x - 8, y - 6, 17, 12, 2, WHITE);
+      tft_.fillRect(x - 5, y - 3, 4, 4, color);
+      tft_.fillRect(x - 5, y + 3, 11, 1, color);
     } else {
       tft_.fillRect(x - 8, y - 3, 4, 7, WHITE);
       tft_.fillTriangle(x - 6, y, x + 1, y - 7, x + 1, y + 7, WHITE);

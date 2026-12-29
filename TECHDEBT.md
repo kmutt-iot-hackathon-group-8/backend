@@ -1,5 +1,13 @@
 # Tech debt
 
+## The box has never written a link on a real card
+- Added: 2026-12-29
+- Where: firmware/nfc-checkin/card_reader.h (`writeLink`), nfc-checkin.ino (the "Card links" pages), screens.h (the Settings row and the new pages)
+- What was skipped: a run on the box with a real NTAG card, reading the card back with a phone, and a look at the new Settings row and pages on the screen
+- Why: no card was at the box when this was built. What goes on the card is tested on a laptop (test/card-link.cpp).
+- Risk: the reader may answer differently from what the code expects, so a card stays empty. The new row may sit badly on the screen.
+- Fix: flash the box, pick "Card links" in Settings, hold an empty NTAG213 on it, then tap the card on an iPhone and on an Android phone
+
 ## Smaller pictures are made while someone waits
 - Added: 2026-12-29
 - Where: src/images.js (`smaller`)
