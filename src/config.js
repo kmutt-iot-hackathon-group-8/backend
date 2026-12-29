@@ -15,6 +15,8 @@ const schema = z.object({
   RESEND_API_KEY: optional,
   MAIL_FROM: z.string().default("ModTap <noreply@oakar.dev>"),
   MAIL_REPLY_TO: z.string().default("me@oakar.dev"),
+  // Who hears about it when a request fails on the server.
+  ALERT_EMAIL: optional,
   PUBLIC_URL: optional,
   WEB_DIST: optional,
   TRUST_PROXY: z.coerce.number().default(0),

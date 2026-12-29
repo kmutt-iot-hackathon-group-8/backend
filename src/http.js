@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { config } from "./config.js";
+import { alertOwner } from "./alerts.js";
 
 // Without a fixed address (on the laptop), boxes and phones use the same one, so it works in links and QR codes too.
 export const siteUrl = (req) => config.PUBLIC_URL ?? `${req.protocol}://${req.get("host")}`;
@@ -39,5 +40,6 @@ export function errorHandler(error, req, res, next) {
     return res.status(error.status).json({ message: "The request couldn't be read." });
   }
   console.error(`${req.method} ${req.path}`, error);
+  alertOwner(req, error);
   res.status(500).json({ message: "Something went wrong on our side. Please try again." });
 }

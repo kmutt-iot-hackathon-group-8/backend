@@ -18,7 +18,7 @@ echo "API"
 gcloud iam service-accounts describe modtap-run@$project.iam.gserviceaccount.com --project $project >/dev/null 2>&1 ||
   gcloud iam service-accounts create modtap-run --project $project --display-name "ModTap API"
 secrets=""
-for name in DATABASE_URL DEVICE_KEY AUTH_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY; do
+for name in DATABASE_URL DEVICE_KEY AUTH_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY ALERT_EMAIL; do
   secret=modtap-$(tr 'A-Z_' 'a-z-' <<<"$name")
   value=$(node --env-file="$env_file" -p "process.env.$name ?? ''")
   stored=$(gcloud secrets versions access latest --secret "$secret" --project $project 2>/dev/null || true)
@@ -29,7 +29,8 @@ for name in DATABASE_URL DEVICE_KEY AUTH_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_S
   fi
   if [ -z "$value" ]; then
     case $name in GOOGLE_*) echo "  no $name, so logging in with Google stays off"; continue ;;
-      RESEND_API_KEY) echo "  no $name, so emails stay off"; continue ;; esac
+      RESEND_API_KEY) echo "  no $name, so emails stay off"; continue ;;
+      ALERT_EMAIL) echo "  no $name, so nobody is told about server errors"; continue ;; esac
     echo "$name is missing in backend/.env.production"; exit 1
   fi
   gcloud secrets describe "$secret" --project $project >/dev/null 2>&1 ||

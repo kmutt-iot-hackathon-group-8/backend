@@ -10,7 +10,7 @@ const gone = () => new HttpError(410, "This link has run out or was already used
 
 export const hasMail = Boolean(config.RESEND_API_KEY);
 
-async function send(to, subject, text) {
+export async function send(to, subject, text) {
   if (!hasMail) {
     if (!config.PUBLIC_URL) console.log(`Mail to ${to}: ${subject}\n${text}`);
     return;
