@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { addDemo, removeDemo } from "../scripts/demo-data.js";
+import { db } from "../src/db.js";
+import { browser, createdEvent, signedUp, useServer } from "./helpers.js";
+
+useServer();
+
+const counts = async () => ({ users: await db.user.count(), events: await db.event.count(), attendees: await db.attendee.count() });
+
+test("demo data gives a used-looking site with past, current and coming events", async () => {
+  const added = await addDemo(db);
+  assert.deepEqual(await counts(), { users: added.people, events: added.events, attendees: added.attendees });
+  assert.ok(added.events >= 6 && added.people >= 15 && added.attendees >= 40);
+  const { data } = await browser().get("/api/events");
+  assert.deepEqual([...new Set(data.events.map((event) => event.status))].sort(), ["ended", "ongoing", "upcoming"]);
+  for (const event of data.events) assert.match(event.description, /made-up/i);
+});
+
+test("demo people are invented and nobody can log in as one", async () => {
+  await addDemo(db);
+  for (const user of await db.user.findMany({ include: { cards: true, logins: true } })) {
+    assert.match(user.email, /^demo\.[a-z]+@example\.com$/);
+    assert.equal(user.userpassword, null);
+    assert.equal(user.cards.length + user.logins.length, 0);
+  }
+});
+
+test("running it again adds nothing", async () => {
+  await addDemo(db);
+  const before = await counts();
+  assert.deepEqual(await addDemo(db), { people: 0, events: 0, attendees: 0 });
+  assert.deepEqual(await counts(), before);
+});
+
+test("removing it leaves real people and their events as they were", async () => {
+  const owner = await signedUp();
+  await createdEvent(owner);
+  const before = await counts();
+  const added = await addDemo(db);
+  assert.equal((await removeDemo(db)).events, added.events);
+  assert.deepEqual(await counts(), before);
+});
+
+test("a real account that uses a demo address is left alone", async () => {
+  const real = await signedUp({ email: "demo.arun@example.com" });
+  await createdEvent(real);
+  await assert.rejects(addDemo(db), /demo\.arun@example\.com/);
+  await removeDemo(db);
+  assert.deepEqual(await counts(), { users: 1, events: 1, attendees: 0 });
+});
