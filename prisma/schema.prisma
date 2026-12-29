@@ -181,6 +181,15 @@ model CardClaim {
   @@map("card_claims")
 }
 
+/// The link the box writes onto a card that's handed out. A phone that reads the card opens the page that links it.
+model CardLink {
+  code      String   @id @db.VarChar(32)
+  cardid    String   @unique @db.VarChar(32)
+  createdat DateTime @default(now())
+
+  @@map("card_links")
+}
+
 /// A check-in box. It keeps its own key, and only a hash of it is stored here.
 model Box {
   boxid     Int         @id @default(autoincrement())

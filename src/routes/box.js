@@ -3,7 +3,7 @@ import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { boxEvent, boxSeen, boxState, findBox, finishClaim, pickEvent, registerBox, setupPage, startSetup } from "../boxes.js";
-import { claimProgress, readClaim, scanCard, tapInput, useClaim } from "../cards.js";
+import { cardLink, claimProgress, readCardLink, readClaim, scanCard, tapInput, useCardLink, useClaim } from "../cards.js";
 import { config } from "../config.js";
 import { db } from "../db.js";
 import { HttpError, validate, siteUrl } from "../http.js";
@@ -57,6 +57,11 @@ device.get("/claims/:token", async (req, res) => {
   res.json(await claimProgress(req.params.token));
 });
 
+device.post("/card-links", async (req, res) => {
+  const { cardId } = validate(tapInput, req.body);
+  res.json(await cardLink(cardId, siteUrl(req)));
+});
+
 device.post("/setups", async (req, res) => {
   const { cardId } = validate(tapInput, req.body);
   res.json(await startSetup(req.box, cardId, siteUrl(req)));
@@ -89,4 +94,14 @@ claims.get("/:token", async (req, res) => {
 claims.post("/:token", requireUser, async (req, res) => {
   const claim = await db.$transaction((tx) => useClaim(tx, req.user.id, req.params.token));
   res.json({ claimed: await finishClaim(claim) });
+});
+
+export const cardLinks = Router();
+
+cardLinks.get("/:code", async (req, res) => {
+  res.json(await readCardLink(req.params.code, req.user));
+});
+
+cardLinks.post("/:code", requireUser, async (req, res) => {
+  res.json(await useCardLink(req.params.code, req.user.id));
 });

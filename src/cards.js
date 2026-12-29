@@ -112,6 +112,34 @@ export async function scanCard(cardid, siteUrl, boxid, event) {
   return { result: isNew ? "checked_in" : "already_checked_in", name: user.fname, event };
 }
 
+// The link a box writes onto a card that's handed out. It holds a code, never the card's number,
+// and the same card keeps its code.
+export async function cardLink(cardid, siteUrl) {
+  if (!cardid) throw new HttpError(400, "This card can't be linked.");
+  if (await findCardOwner(cardid)) return { result: "linked" };
+  const code = randomBytes(9).toString("base64url");
+  const link = await db.cardLink.upsert({ where: { cardid }, create: { code, cardid }, update: {} });
+  return { result: "link", url: `${siteUrl}/card/${link.code}` };
+}
+
+async function linkedCard(code) {
+  const link = await db.cardLink.findUnique({ where: { code } });
+  if (!link) throw new HttpError(404, "This link isn't from a ModTap card.");
+  return link.cardid;
+}
+
+export async function readCardLink(code, user) {
+  const owner = await findCardOwner(await linkedCard(code));
+  return { state: !owner ? "open" : owner.id === user?.id ? "yours" : "linked" };
+}
+
+// Opening the link does nothing. Only this does, and only for the person who is logged in.
+export async function useCardLink(code, uid) {
+  await addCard(db, uid, await linkedCard(code));
+  notify(uid, "card-linked", {});
+  return { state: "yours" };
+}
+
 const isOpen = (claim) => claim !== null && claim.claimedby === null && claim.expiresat >= new Date();
 const closed = (claim) =>
   new HttpError(410, claim && claim.claimedby !== null ? "This link has already been used." : "This link has run out. Start again on the box to get a new one.");

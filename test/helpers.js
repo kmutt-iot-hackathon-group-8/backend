@@ -20,7 +20,7 @@ export function useServer() {
     baseUrl = `http://127.0.0.1:${server.address().port}`;
   });
   beforeEach(async () => {
-    await db.$executeRaw`TRUNCATE users, cards, events, attendees, history, sessions, logins, mail_links, card_claims, boxes, box_setups RESTART IDENTITY CASCADE`;
+    await db.$executeRaw`TRUNCATE users, cards, events, attendees, history, sessions, logins, mail_links, card_claims, card_links, boxes, box_setups RESTART IDENTITY CASCADE`;
     forgetBoxes();
   });
   after(async () => {
@@ -136,6 +136,7 @@ export async function newBox() {
     state: () => device.get("/api/device/state", key),
     scan: (cardId) => device.post("/api/device/scans", { cardId }, key),
     claim: (token) => device.get(`/api/device/claims/${token}`, key),
+    cardLink: (cardId) => device.post("/api/device/card-links", { cardId }, key),
     setup: (cardId) => device.post("/api/device/setups", { cardId }, key),
     pick: (token, eventId) => device.post(`/api/device/setups/${token}`, { eventId }, key),
   };

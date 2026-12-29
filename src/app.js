@@ -7,7 +7,7 @@ import { errorHandler } from "./http.js";
 import { sendPicture } from "./images.js";
 import { openStream } from "./live.js";
 import { accounts, googleLogin } from "./routes/accounts.js";
-import { claims, device, setups } from "./routes/box.js";
+import { cardLinks, claims, device, setups } from "./routes/box.js";
 import { events } from "./routes/events.js";
 import { loadUser } from "./sessions.js";
 
@@ -43,6 +43,7 @@ export function createApp() {
   api.use("/events", events);
   api.use("/setups", setups);
   api.use("/claims", claims);
+  api.use("/card-links", cardLinks);
   api.use(accounts);
   api.use((req, res) => res.status(404).json({ message: "Not found" }));
   app.use("/api", api);
