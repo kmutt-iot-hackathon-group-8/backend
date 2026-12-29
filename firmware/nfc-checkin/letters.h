@@ -2,7 +2,7 @@
 #include "fonts.h"  // TODO(techdebt): The box only knows Thai and Latin letters
 #include <Arduino.h>
 
-// Text on the box can be English or Thai, so a letter can take up to three bytes.
+// Text on the box can be Latin (Vietnamese too) or Thai, so a letter can take up to three bytes.
 namespace letters {
 
 inline int length(char first) { return (first & 0x80) == 0 ? 1 : (first & 0xE0) == 0xC0 ? 2 : (first & 0xF0) == 0xE0 ? 3 : 4; }
@@ -18,7 +18,8 @@ inline uint32_t code(const char* at) {
 }
 
 inline bool known(uint32_t c) {
-  return (c >= 32 && c < 127) || (c > 160 && c < 256) || (c > 0xE00 && c < 0xE5C) || c == 0x2018 || c == 0x2019 || c == 0x201C || c == 0x201D || c == 0x2026;
+  return (c >= 32 && c < 127) || (c > 160 && c < 0x17F) || c == 0x1A0 || c == 0x1A1 || c == 0x1AF || c == 0x1B0 ||
+         (c >= 0x1EA0 && c <= 0x1EF9) || (c >= 0xE01 && c <= 0xE3A) || (c >= 0xE3F && c <= 0xE5B) || c == 0x2018 || c == 0x2019 || c == 0x201C || c == 0x201D || c == 0x2026;
 }
 
 // Vowel signs and tone marks that sit on the letter before them, or need the letter after them.

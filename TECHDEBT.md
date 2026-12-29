@@ -51,7 +51,7 @@
 ## The box has no room for updates over Wi-Fi
 - Added: 2026-12-27
 - Where: firmware/nfc-checkin/partitions.csv, film.h (more than half of the program)
-- What was skipped: room for two copies of the program, which updates over Wi-Fi need. The program has nearly the whole chip to itself, and 88% of that is used.
+- What was skipped: room for two copies of the program, which updates over Wi-Fi need. The program has nearly the whole chip to itself, and 90% of that is used.
 - Why: Mod's film is 2 MB and the chip has 4 MB
 - Risk: boxes that are already out can only be updated with a cable
 - Fix: use an ESP32 with 16 MB
@@ -64,11 +64,11 @@
 - Risk: a change can freeze the box and nobody notices until it's at a door. It happened once: drawing took all the time and the Wi-Fi never started.
 - Fix: a script that uploads the program and fails if the log doesn't show `[card] reader ready` and `[server] using` within 30 seconds
 
-## The box only knows Thai and Latin letters
+## The box only knows Latin and Thai letters
 - Added: 2026-12-27
 - Where: firmware/nfc-checkin/letters.h, `fonts.h`
-- What was skipped: Burmese, Chinese and other scripts
-- Why: the font has no letters for them, and there's little space left
+- What was skipped: Burmese, Chinese, Cyrillic and other scripts
+- Why: the font has no letters for them, and Burmese and Chinese won't fit on the chip or need shaping the box can't do
 - Risk: someone with such a name sees "Welcome!" without the name. The check-in still works.
 - Fix: draw the name on the server and send it to the box as a picture
 

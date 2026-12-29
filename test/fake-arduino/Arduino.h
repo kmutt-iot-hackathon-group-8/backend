@@ -80,3 +80,20 @@ struct FakeSerial {
   void println(const char*) {}
 };
 inline FakeSerial Serial;
+
+#include <cstring>
+#include <string>
+
+// As much of Arduino's String as letters.h uses.
+class String {
+ public:
+  String() {}
+  String(const char* text) : value(text) {}
+  String& operator+=(char c) { value += c; return *this; }
+  unsigned length() const { return value.size(); }
+  const char* c_str() const { return value.c_str(); }
+  char operator[](unsigned at) const { return value[at]; }
+
+ private:
+  std::string value;
+};
