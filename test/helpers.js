@@ -63,14 +63,15 @@ export function browser() {
       if (/max-age=0|expires=thu, 01 jan 1970/i.test(set)) jar.delete(name);
       else jar.set(name, value);
     }
-    const text = await response.text();
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const text = bytes.toString();
     let data;
     try {
       data = JSON.parse(text);
     } catch {
       data = text;
     }
-    return { status: response.status, data, headers: response.headers };
+    return { status: response.status, data, bytes, headers: response.headers };
   }
   return {
     cookie: cookies,

@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { browser, createdEvent, day, eventDetails, signedUp, useServer } from "./helpers.js";
@@ -147,6 +148,39 @@ test("pictures are kept in the database, one per event, and go away with it", as
   assert.equal((await browser().get(second)).status, 200);
   await owner.delete(`/api/events/${event.id}`);
   assert.equal((await browser().get(second)).status, 404);
+});
+
+test("a picture is sent at the width it's shown at, as a much smaller file", async () => {
+  const owner = await signedUp();
+  const event = await createdEvent(owner);
+  const big = await sharp({ create: { width: 1600, height: 1000, channels: 3, noise: { type: "gaussian", mean: 128, sigma: 40 } } }).png().toBuffer();
+  const saved = await owner.put(`/api/events/${event.id}/image`, new Uint8Array(big), { "content-type": "image/png" });
+  const small = await browser().get(`${saved.data.event.image}?w=360`);
+  assert.equal(small.headers.get("content-type"), "image/webp");
+  assert.equal(small.headers.get("cache-control"), "public, max-age=31536000, immutable");
+  assert.equal((await sharp(small.bytes).metadata()).width, 360);
+  assert.ok(small.bytes.length < big.length / 10);
+});
+
+test("only the widths the site uses are made, and nothing is blown up", async () => {
+  const owner = await signedUp();
+  const event = await createdEvent(owner);
+  const saved = await owner.put(`/api/events/${event.id}/image`, PNG, { "content-type": "image/png" });
+  const path = saved.data.event.image;
+  for (const query of ["?w=361", "?w=100000", "?w=abc", "?w=360&w=800"]) {
+    const sent = await browser().get(path + query);
+    assert.equal(sent.status, 200, query);
+    assert.equal(sent.headers.get("content-type"), "image/png", query);
+  }
+  assert.equal((await sharp((await browser().get(`${path}?w=800`)).bytes).metadata()).width, 1);
+});
+
+test("a smaller copy of a photo taken upright stays upright", async () => {
+  const owner = await signedUp();
+  const event = await createdEvent(owner);
+  const saved = await owner.put(`/api/events/${event.id}/image`, TURNED, { "content-type": "image/jpeg" });
+  const { width, height } = await sharp((await browser().get(`${saved.data.event.image}?w=360`)).bytes).metadata();
+  assert.ok(height > width);
 });
 
 test("search finds events by title or place", async () => {

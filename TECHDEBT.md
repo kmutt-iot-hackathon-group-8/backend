@@ -1,5 +1,13 @@
 # Tech debt
 
+## Smaller pictures are made while someone waits
+- Added: 2026-12-29
+- Where: src/images.js (`smaller`)
+- What was skipped: making the sizes once at upload and storing them. They're made on first request and kept in memory, up to 20 MB.
+- Why: no database change, and pictures already uploaded get smaller sizes too
+- Risk: after the server has been asleep, the first visitor waits for the resize as well as the wake-up
+- Fix: add a table for the sizes, fill it in `savePicture`, and resize the existing pictures once
+
 ## The old card column is still there
 - Added: 2026-12-27
 - Where: prisma/schema.prisma (`User.oldCard`), prisma/migrations/8_several_cards
