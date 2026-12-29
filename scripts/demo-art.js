@@ -23,7 +23,7 @@ const DRAWINGS = {
   // Two dice and a few game pieces.
   dice: [BUTTER, rect(0, 440, 900, 160, DEEP) + `<g transform="rotate(-12 330 320)">${rect(230, 220, 200, 200, CREAM, 36)}${dots([[280, 270], [330, 320], [380, 370]], 20, INK)}</g>`
     + `<g transform="rotate(14 560 300)">${rect(470, 210, 180, 180, CORAL, 32)}${dots([[515, 255], [605, 255], [515, 345], [605, 345]], 19, CREAM)}</g>`
-    + circle(160, 450, 44, TEAL) + circle(750, 470, 44, TEAL) + circle(690, 510, 44, MINT)],
+    + circle(160, 450, 44, TEAL) + circle(750, 470, 44, TEAL) + circle(690, 484, 44, MINT)],
   // A circuit board with a sensor sending waves.
   sensor: ["#e4e3f0", rect(170, 250, 420, 260, TEAL, 24) + dots(Array.from({ length: 9 }, (_, i) => [205 + i * 44, 480]), 10, BUTTER) + rect(230, 300, 150, 130, INK, 12)
     + circle(490, 345, 62, CREAM) + circle(490, 345, 30, DEEP) + path("M600 250Q660 345 600 440", "none", DEEP, 20) + path("M660 205Q750 345 660 485", "none", CORAL, 20) + path("M720 160Q840 345 720 530", "none", BUTTER, 20)],
@@ -39,5 +39,5 @@ const DRAWINGS = {
 
 export async function drawing(name) {
   const [ground, shapes] = DRAWINGS[name];
-  return sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600">${rect(0, 0, 900, 600, ground)}${shapes}</svg>`)).webp({ quality: 82 }).toBuffer();
+  return sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 30 900 506.25">${rect(0, 0, 900, 600, ground)}${shapes}</svg>`)).webp({ quality: 82 }).toBuffer();
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addDemo, removeDemo } from "../scripts/demo-data.js";
+import sharp from "sharp";
+import { addDemo, redrawDemo, removeDemo } from "../scripts/demo-data.js";
 import { db } from "../src/db.js";
 import { browser, createdEvent, signedUp, useServer } from "./helpers.js";
 
@@ -58,7 +59,9 @@ test("every demo event has its own small picture, and removing takes the picture
     const picture = await browser().get(event.image);
     assert.equal(picture.headers.get("content-type"), "image/webp");
     assert.ok(picture.bytes.length < 60_000, `${event.title} is ${picture.bytes.length} bytes`);
-    assert.equal(event.imageRatio, 1.5);
+    assert.ok(Math.abs(event.imageRatio - 16 / 9) < 0.01);
+    const { width, height } = await sharp(picture.bytes).metadata();
+    assert.deepEqual([width, height], [960, 540]);
     bytes.add(picture.bytes.toString("base64"));
   }
   assert.equal(bytes.size, data.events.length);
@@ -81,4 +84,19 @@ test("a picture someone chose for a demo event stays", async () => {
   await db.event.updateMany({ data: { eventimg: "/api/images/chosen" } });
   await addDemo(db);
   assert.equal(await db.event.count({ where: { eventimg: "/api/images/chosen" } }), await db.event.count());
+});
+
+test("redrawing replaces demo pictures at new addresses and leaves real ones alone", async () => {
+  const owner = await signedUp();
+  const real = await createdEvent(owner);
+  await db.event.update({ where: { eventid: real.id }, data: { eventimg: "/api/images/mine" } });
+  await addDemo(db);
+  const addresses = async () => (await db.event.findMany({ orderBy: { eventid: "asc" }, select: { eventimg: true } })).map((event) => event.eventimg);
+  const before = await addresses();
+  const { pictures } = await redrawDemo(db);
+  const after = await addresses();
+  assert.equal(after[0], "/api/images/mine");
+  assert.equal(pictures, before.length - 1);
+  for (let i = 1; i < after.length; i++) assert.notEqual(after[i], before[i]);
+  assert.equal(await db.eventPicture.count(), pictures);
 });

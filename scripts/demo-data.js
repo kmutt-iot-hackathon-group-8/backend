@@ -43,9 +43,16 @@ async function addPictures(db) {
     const picture = { id: randomUUID(), type: "image/webp", bytes: await drawing(art) };
     await db.$transaction([
       db.eventPicture.upsert({ where: { eventid }, create: { eventid, ...picture }, update: picture }),
-      db.event.update({ where: { eventid }, data: { eventimg: `/api/images/${picture.id}`, imageRatio: 1.5 } }),
+      db.event.update({ where: { eventid }, data: { eventimg: `/api/images/${picture.id}`, imageRatio: 16 / 9 } }),
     ]);
   }
+}
+
+// Draws the pictures again, at new addresses so browsers don't keep the old ones.
+export async function redrawDemo(db) {
+  await db.event.updateMany({ where: { users: ours }, data: { eventimg: null, imageRatio: null } });
+  await addPictures(db);
+  return { pictures: await db.eventPicture.count({ where: { event: { users: ours } } }) };
 }
 
 export async function addDemo(db) {
