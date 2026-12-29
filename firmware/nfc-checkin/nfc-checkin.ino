@@ -21,6 +21,7 @@ const uint32_t CARD_GONE_MS = 900, WRITE_WAIT_MS = 4000;
 const uint32_t BUSY_AFTER_MS = 500, BUSY_LEAST_MS = 700;
 // A shorter loss of the connection than this isn't worth another page.
 const uint32_t LOST_MS = 5000;
+const uint32_t WIFI_SWITCH_MS = 8000;
 
 TFT_eSPI tft;
 SPIClass touchBus(VSPI);
@@ -31,7 +32,7 @@ Screens screens(tft);
 WifiLink wifi;
 ServerLink server(wifi, SERVER_ADDRESSES, sizeof(SERVER_ADDRESSES) / sizeof(*SERVER_ADDRESSES), DEVICE_KEY);
 
-enum class Mode { Waiting, Asking, Result, ClaimCode, SetupCode, Unlock, Menu, Stopping, Choosing, ReaderLost, Linking, Writing, Linked };
+enum class Mode { Waiting, Asking, Result, ClaimCode, SetupCode, Unlock, Menu, Stopping, Choosing, ReaderLost, Linking, Writing, Linked, Switching };
 Mode mode = Mode::Waiting;
 uint32_t modeSince = 0, modeLimit = 0, readerCheckedAt = 0, wifiChangeAt = 0, changedAt = 0;
 ServerState state = {};
@@ -41,7 +42,7 @@ uint32_t cardSeenAt = 0;
 const char* busyWords = nullptr;
 uint32_t busyAt = 0, lastOnline = 0;
 bool askingAgain = false;
-bool wantsMenu = false, quiet = false, petting = false, askedForLink = false;
+bool wantsMenu = false, quiet = false, petting = false, askedForLink = false, wifiOpening = false;
 int page = 0;
 
 enum class Waiting { Ready, FindingServer, FindingWifi, WifiSetup, Blocked };
@@ -122,6 +123,25 @@ void waitForAnswer(const char* words) {
   busyWords = words;
   busyAt = 0;
   enter(Mode::Asking, ANSWER_LIMIT_MS);
+}
+
+// Shows the waiting page once the wait is long. Says whether that page still has to stay.
+bool waitingPageStays() {
+  if (busyWords && millis() - modeSince > BUSY_AFTER_MS) {
+    screens.busy(busyWords);
+    busyWords = nullptr;
+    busyAt = millis();
+  }
+  return busyAt && millis() - busyAt < BUSY_LEAST_MS;
+}
+
+// Wi-Fi set-up takes a moment to open or to close. The page stays as it is until then.
+void switchWifi(bool open) {
+  wifi.change(open);
+  wifiOpening = open;
+  busyWords = "One moment...";
+  busyAt = 0;
+  enter(Mode::Switching, WIFI_SWITCH_MS);
 }
 
 // An empty card is someone who has none with them.
@@ -275,11 +295,7 @@ void handleMenuPress(const Point& at) {
       screens.askStop();
       return enter(Mode::Stopping, SETTINGS_MS);
     }
-    if (i == 2) {
-      wifi.change(true);
-      screens.busy("One moment...");
-      return enter(Mode::Waiting);
-    }
+    if (i == 2) return switchWifi(true);
     if (i == 3) {
       quiet = !quiet;
       sounds.setQuiet(quiet);
@@ -333,10 +349,7 @@ void handlePress(const Point& at) {
       waitForAnswer("One moment...");
     }
   } else if (mode == Mode::Waiting && shown == Waiting::WifiSetup) {
-    if (corner && wifi.canCancel() && shownStep != WifiLink::Step::Joined) {
-      wifi.change(false);
-      screens.busy("One moment...");
-    }
+    if (corner && wifi.canCancel() && shownStep != WifiLink::Step::Joined) switchWifi(false);
   } else if (mode == Mode::Result) {
     showWaiting();
   } else if (mode == Mode::Linked) {
@@ -355,6 +368,55 @@ void handlePress(const Point& at) {
     handleChoicePress(at);
   }
 }
+
+#ifdef BOX_CHECK
+bool checking = false;
+
+// A build for looking at the screens from the laptop: a letter on the serial line shows a page with made-up data.
+// From the first letter on, presses do nothing, so none of that data goes to the server.
+void check(char what) {
+  checking = true;
+  if (what >= '0' && what <= '9') return screens.shootAt((what - '0') / 10.0f);
+  if (what == 'p') return screens.picture();
+  wantsMenu = true;
+  reply = {};
+  reply.answer = Answer::Events;
+  reply.count = 5;
+  reply.current = 2;
+  for (int i = 0; i < reply.count; i++) {
+    reply.events[i].id = i + 1;
+    snprintf(reply.events[i].title, sizeof(reply.events[i].title), "Robotics club night %d", i + 1);
+    strlcpy(reply.events[i].when, "Today, 18:00", sizeof(reply.events[i].when));
+  }
+  if (what == 'm') return showMenu();
+  if (what == 'e') return showEvents();
+  if (what == 'f') {
+    page = 1;
+    screens.events(reply, page, wantsMenu);
+    return enter(Mode::Choosing, SETTINGS_MS);
+  }
+  if (what == 'r') return showWaiting();
+  if (what == 'k') return showLinking();
+  if (what == 'w') return switchWifi(true);
+  if (what == 'x') return switchWifi(false);
+  if (what == 's') {
+    screens.askStop();
+    return enter(Mode::Stopping, SETTINGS_MS);
+  }
+  if (what == 'n') {
+    strlcpy(reply.url, "https://example.test/c/ABCDEFGH", sizeof(reply.url));
+    screens.newCard(reply.url);
+    return enter(Mode::SetupCode, CODE_MS);
+  }
+  if (what == 'g') {
+    reply.answer = Answer::CheckedIn;
+    strlcpy(reply.name, "Mali", sizeof(reply.name));
+    strlcpy(reply.event, "Robotics club night", sizeof(reply.event));
+    screens.result(reply);
+    return enter(Mode::Result, PROBLEM_MS);
+  }
+}
+#endif
 
 void setup() {
   Serial.begin(115200);
@@ -392,6 +454,9 @@ void setup() {
 
 void loop() {
   delay(4);  // the time in which the screen gets drawn
+#ifdef BOX_CHECK
+  if (Serial.available()) check(Serial.read());
+#endif
   ServerState news;
   bool eventChanged = false;
   if (server.state(news)) {
@@ -416,13 +481,13 @@ void loop() {
     return;
   }
 
+  if (mode == Mode::Switching) {
+    if (!waitingPageStays() && (wifi.setupOpen() == wifiOpening || timeUp)) showWaiting();
+    return;
+  }
+
   if (mode == Mode::Asking) {
-    if (busyWords && millis() - modeSince > BUSY_AFTER_MS) {
-      screens.busy(busyWords);
-      busyWords = nullptr;
-      busyAt = millis();
-    }
-    if (busyAt && millis() - busyAt < BUSY_LEAST_MS) return;
+    if (waitingPageStays()) return;
     if (server.reply(reply)) {
       showReply();
     } else if (timeUp) {
@@ -436,6 +501,9 @@ void loop() {
   }
 
   Point at;
+#ifdef BOX_CHECK
+  if (checking && pad.pressed(at)) return;
+#endif
   if (pad.pressed(at) && millis() - changedAt > SETTLE_MS) return handlePress(at);
   if (petting && mode == Mode::Waiting && pad.heldFor(1)) {
     if (pad.heldFor(PAT_MS)) screens.holdMod();

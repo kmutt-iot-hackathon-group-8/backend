@@ -1,5 +1,13 @@
 # Tech debt
 
+## The display library doesn't check that a font got its memory
+- Added: 2026-12-29
+- Where: firmware/nfc-checkin/screens.h, `useFont` (TFT_eSPI `loadMetrics` in Extensions/Smooth_font.cpp)
+- What was skipped: every change of font frees the old font's tables and asks for about 6 KB for the new one, and the library writes into them without checking it got them. The band that pages are drawn in now checks free memory first and leaves its words out when there's too little. Words drawn straight on the screen still don't check.
+- Why: the fix belongs in the library or in loading the three fonts once at the start (18 KB for good), and that needs a look at what the network can spare.
+- Risk: the box restarts when memory runs out at the moment a font changes. It happened once in a check build, when Wi-Fi set-up opened while a page was drawn with a second font loaded. The normal build keeps one font at a time and only uses the band with 58 KB free.
+- Fix: check `ESP.getMaxAllocHeap()` before `tft_.loadFont` as well, or keep the fonts loaded from the start if memory allows, then open Wi-Fi set-up a few dozen times in a row and watch for restarts.
+
 ## The box has never written a link on a real card
 - Added: 2026-12-29
 - Where: firmware/nfc-checkin/card_reader.h (`writeLink`), nfc-checkin.ino (the "Card links" pages), screens.h (the Settings row and the new pages)
