@@ -116,3 +116,20 @@ export async function findOwnEvent(idText, user) {
   if (row.eventowner !== user.id) throw new HttpError(403, "Only the person who made this event can do that.");
   return row;
 }
+
+const PAGE = 200;
+
+// One page of a list, newest first. `next` goes back in as `after` to get the one that follows.
+export async function eventPage(where, viewer, after) {
+  const from = after === undefined ? undefined : Number(after);
+  if (from !== undefined && !(Number.isInteger(from) && from > 0 && from <= 2_147_483_647)) throw new HttpError(400, "That isn't a place in the list.");
+  const rows = await db.event.findMany({
+    where,
+    include: withCounts(viewer),
+    orderBy: [{ eventstartdate: "desc" }, { eventid: "desc" }],
+    take: PAGE + 1,
+    ...(from && { cursor: { eventid: from }, skip: 1 }),
+  });
+  const page = rows.slice(0, PAGE);
+  return { events: page.map((row) => toEvent(row, viewer)).sort(byRelevance), next: rows.length > PAGE ? page.at(-1).eventid : null };
+}

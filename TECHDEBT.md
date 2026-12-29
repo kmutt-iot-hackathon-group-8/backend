@@ -40,13 +40,13 @@
 - Risk: with two servers, some people miss live updates, the box can show the wrong event and the login limit doubles. `hosting/deploy.sh` holds it at one.
 - Fix: send updates through Postgres LISTEN/NOTIFY and keep the limits in the database
 
-## The event list stops at 200
-- Added: 2026-12-27
-- Where: src/routes/accounts.js
-- What was skipped: loading more events page by page
-- Why: there are only a few events
-- Risk: events past the first 200 don't show in the list
-- Fix: add a cursor to `GET /api/events` and a "Show more" button on the home page
+## The date filter only sees the events that are loaded
+- Added: 2026-12-29
+- Where: the website's home page, `GET /api/events`
+- What was skipped: asking the server for one date
+- Why: it only shows with more than 200 events
+- Risk: an older date can look empty, with no dot on the calendar, until "Show more" reaches it
+- Fix: give `GET /api/events` a `date` parameter and use it when a date is picked
 
 ## The box has no room for updates over Wi-Fi
 - Added: 2026-12-27

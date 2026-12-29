@@ -3,7 +3,7 @@ import { z } from "zod";
 import { boxesAt, boxName, changeBox, forgetBoxEvents, ownBoxInput, useOwnBox } from "../boxes.js";
 import { shareAttendance } from "../cards.js";
 import { db, isDuplicate } from "../db.js";
-import { byRelevance, eventInput, findEvent, findOwnEvent, toEvent, toRow, withCounts } from "../events.js";
+import { byRelevance, eventInput, eventPage, findEvent, findOwnEvent, toEvent, toRow, withCounts } from "../events.js";
 import { calendarFile } from "../calendar.js";
 import { HttpError, idParam, siteUrl, validate } from "../http.js";
 import { savePicture } from "../images.js";
@@ -24,14 +24,7 @@ function shareEventChange() {
 events.get("/", async (req, res) => {
   const q = String(req.query.q ?? "").trim().slice(0, 100);
   const contains = { contains: q, mode: "insensitive" };
-  const rows = await db.event.findMany({
-    where: q ? { OR: [{ eventtitle: contains }, { eventlocation: contains }] } : undefined,
-    include: withCounts(req.user),
-    orderBy: { eventstartdate: "desc" },
-    // TODO(techdebt): The event list stops at 200
-    take: 200,
-  });
-  res.json({ events: rows.map((row) => toEvent(row, req.user)).sort(byRelevance) });
+  res.json(await eventPage(q ? { OR: [{ eventtitle: contains }, { eventlocation: contains }] } : undefined, req.user, req.query.after));
 });
 
 events.post("/", requireUser, async (req, res) => {

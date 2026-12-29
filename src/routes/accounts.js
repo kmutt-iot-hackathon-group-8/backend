@@ -7,7 +7,7 @@ import { auth, hasGoogle } from "../auth.js";
 import { changeOwnBox, finishClaim, forgetBoxEvents, giveUpAllBoxes, giveUpBox, ownBoxes, shareInput } from "../boxes.js";
 import { addCard, cardInput, cardNameInput, findUser, removeCard, renameCard, shareAttendance, useClaim } from "../cards.js";
 import { db, isDuplicate } from "../db.js";
-import { byRelevance, toEvent, withCounts } from "../events.js";
+import { eventPage, toEvent, withCounts } from "../events.js";
 import { HttpError, idParam, siteUrl, validate } from "../http.js";
 import { notify, notifyEveryone } from "../live.js";
 import { hasMail, openLink, sendConfirm, sendReset, tellEmailChanged, tellPasswordChanged, useUpLink } from "../mail.js";
@@ -271,16 +271,10 @@ accounts.delete("/me/boxes/:boxid", async (req, res) => {
   res.sendStatus(204);
 });
 
-async function eventsWhere(where, viewer) {
-  // TODO(techdebt): The event list stops at 200
-  const rows = await db.event.findMany({ where, include: withCounts(viewer), orderBy: { eventstartdate: "desc" }, take: 200 });
-  return rows.map((row) => toEvent(row, viewer)).sort(byRelevance);
-}
-
 accounts.get("/me/events/created", async (req, res) => {
-  res.json({ events: await eventsWhere({ eventowner: req.user.id }, req.user) });
+  res.json(await eventPage({ eventowner: req.user.id }, req.user, req.query.after));
 });
 
 accounts.get("/me/events/registered", async (req, res) => {
-  res.json({ events: await eventsWhere({ attendees: { some: { uid: req.user.id } } }, req.user) });
+  res.json(await eventPage({ attendees: { some: { uid: req.user.id } } }, req.user, req.query.after));
 });
