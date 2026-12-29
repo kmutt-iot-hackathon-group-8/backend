@@ -10,8 +10,8 @@ globalThis.fetch = async (input, init) => {
   if (url.href !== "https://api.resend.com/emails") throw new Error(`The tests don't expect a call to ${url}`);
   if (new Headers(init.headers).get("authorization") !== "Bearer test-mail-key") return Response.json({ message: "no key" }, { status: 401 });
   if (broken) return Response.json({ message: "down" }, { status: 500 });
-  const { to, subject, text } = JSON.parse(init.body);
-  mails.push({ to: [to].flat()[0], subject, text });
+  const { to, subject, text, html } = JSON.parse(init.body);
+  mails.push({ to: [to].flat()[0], subject, text, html });
   return Response.json({ id: "1" });
 };
 

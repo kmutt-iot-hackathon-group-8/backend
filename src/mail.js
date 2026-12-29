@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { config } from "./config.js";
 import { db } from "./db.js";
 import { HttpError } from "./http.js";
+import { renderMail } from "./mail-layout.js";
 
 const HOUR = 60 * 60 * 1000;
 const LIFETIME = { reset: HOUR, confirm: 7 * 24 * HOUR };
@@ -10,7 +11,7 @@ const gone = () => new HttpError(410, "This link has run out or was already used
 
 export const hasMail = Boolean(config.RESEND_API_KEY);
 
-export async function send(to, subject, text) {
+export async function send(to, subject, text, html) {
   if (!hasMail) {
     if (!config.PUBLIC_URL) console.log(`Mail to ${to}: ${subject}\n${text}`);
     return;
@@ -18,7 +19,7 @@ export async function send(to, subject, text) {
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${config.RESEND_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: config.MAIL_FROM, reply_to: config.MAIL_REPLY_TO, to: [to], subject, text }),
+    body: JSON.stringify({ from: config.MAIL_FROM, reply_to: config.MAIL_REPLY_TO, to: [to], subject, text, html }),
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error(`Resend answered ${response.status}`);
@@ -41,26 +42,59 @@ async function makeLink(user, purpose, siteUrl, page) {
 }
 
 export async function sendReset(user, siteUrl) {
-  const link = await makeLink(user, "reset", siteUrl, "reset-password");
+  const url = await makeLink(user, "reset", siteUrl, "reset-password");
+  const { text, html } = renderMail({
+    site: siteUrl,
+    name: user.fname,
+    heading: "Set a new password",
+    line: "This link works once, for the next hour.",
+    button: { label: "Set a new password", url },
+    after: "If you didn't ask for this, ignore this mail. Your password stays the same.",
+  });
   try {
-    await send(user.email, "Set a new ModTap password", `Hi ${user.fname},\n\nOpen this link to set a new password. It works once, for the next hour:\n${link}\n\nIf you didn't ask for this, ignore this mail. Your password stays the same.\n`);
+    await send(user.email, "Set a new ModTap password", text, html);
   } catch (error) {
     console.error("A mail wasn't sent:", error.message);
     throw new HttpError(502, "The email couldn't be sent. Please try again in a few minutes.");
   }
 }
 
+function tell(to, subject, mail) {
+  const { text, html } = renderMail(mail);
+  return trySend(to, subject, text, html);
+}
+
 export async function sendConfirm(user, siteUrl) {
   if (!hasMail && config.PUBLIC_URL) return;
-  const link = await makeLink(user, "confirm", siteUrl, "confirm-email");
-  await trySend(user.email, "Confirm your email for ModTap", `Hi ${user.fname},\n\nOpen this link to confirm that this is your email. It works for a week:\n${link}\n\nIf you didn't make a ModTap account, ignore this mail.\n`);
+  const url = await makeLink(user, "confirm", siteUrl, "confirm-email");
+  await tell(user.email, "Confirm your email for ModTap", {
+    site: siteUrl,
+    name: user.fname,
+    heading: "Confirm your email",
+    line: "Press the button so we know this address is yours. It works for a week.",
+    button: { label: "Confirm my email", url },
+    after: "Didn't make a ModTap account? You can ignore this mail.",
+  });
 }
 
 export const tellPasswordChanged = (user, siteUrl) =>
-  trySend(user.email, "Your ModTap password was changed", `Hi ${user.fname},\n\nThe password of your ModTap account was just changed, and other devices were logged out.\n\nIf that wasn't you, set a new one here:\n${siteUrl}/forgot-password\n`);
+  tell(user.email, "Your ModTap password was changed", {
+    site: siteUrl,
+    name: user.fname,
+    heading: "Your password was changed",
+    line: "The password of your ModTap account was just changed, and other devices were logged out. If that wasn't you, set a new one now.",
+    button: { label: "Set a new password", url: `${siteUrl}/forgot-password` },
+    after: "If it was you, there's nothing to do.",
+  });
 
-export const tellEmailChanged = (user, newEmail) =>
-  trySend(user.email, "Your ModTap email was changed", `Hi ${user.fname},\n\nYour ModTap account now uses ${newEmail} instead of this address.\n\nIf that wasn't you, answer this mail.\n`);
+export const tellEmailChanged = (user, newEmail, siteUrl) =>
+  tell(user.email, "Your ModTap email was changed", {
+    site: siteUrl,
+    name: user.fname,
+    heading: "Your email was changed",
+    line: `Your ModTap account now uses ${newEmail} instead of this address.`,
+    after: "If that wasn't you, answer this mail.",
+  });
 
 // A link belongs to the address it was sent to, so it stops working when the account moves to another one.
 export async function openLink(token, purpose) {

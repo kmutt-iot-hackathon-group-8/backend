@@ -183,7 +183,7 @@ accounts.patch("/me", async (req, res) => {
     await tellPasswordChanged(req.user, siteUrl(req));
   }
   if (data.emailVerified === false) {
-    if (req.user.emailVerified) await tellEmailChanged(req.user, input.email);
+    if (req.user.emailVerified) await tellEmailChanged(req.user, input.email, siteUrl(req));
     await sendConfirm({ ...req.user, email: input.email }, siteUrl(req));
   }
   await sendUser(res, req.user.id);
